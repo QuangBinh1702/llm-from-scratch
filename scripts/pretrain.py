@@ -157,9 +157,10 @@ def main():
             tps = args.log_interval * tokens_per_step / max(now - t_log, 1e-9) if step % args.log_interval == 0 else 0
             t_log = now
             elapsed = now - t_start
+            mem = f" | VRAM đỉnh {torch.cuda.max_memory_allocated() / 2**30:.1f} GB" if device.type == "cuda" else ""
             print(f"bước {step:6d}/{total_steps} | loss {loss_acc:.4f}"
                   + (f" | val {val_loss:.4f}" if val_loss is not None else "")
-                  + f" | lr {lr:.2e} | grad {grad_norm:.2f} | {tps:,.0f} token/s | {elapsed / 60:.1f} phút", flush=True)
+                  + f" | lr {lr:.2e} | grad {grad_norm:.2f} | {tps:,.0f} token/s{mem} | {elapsed / 60:.1f} phút", flush=True)
             log.writerow([step, step * tokens_per_step, f"{loss_acc:.5f}",
                           "" if val_loss is None else f"{val_loss:.5f}", f"{lr:.3e}", f"{grad_norm:.3f}",
                           f"{tps:.0f}", f"{elapsed:.0f}"])
