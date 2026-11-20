@@ -1,4 +1,4 @@
-"""Tính các chỉ số từ file JSONL của scripts/evaluate.py.
+"""Tính các chỉ số từ file JSONL của scripts/evaluate.py (hoặc vẽ lại từ file .json đã tính).
 
   - Greedy và Pass@k (ước lượng không chệch)
   - Với K mẫu (K = 1, 3, 5, 10, ...; trung bình trên nhiều tập con ngẫu nhiên):
@@ -248,6 +248,13 @@ def main():
     ap.add_argument("--out", required=True, help="tiền tố file kết quả (.json, .md, .png)")
     ap.add_argument("--subsets", type=int, default=200)
     args = ap.parse_args()
+    if args.jsonl.endswith(".json"):
+        # Chỉ vẽ lại biểu đồ từ file kết quả đã tính (khi không còn file JSONL đầy đủ)
+        with open(args.jsonl, encoding="utf-8") as f:
+            res = json.load(f)
+        plot(res["metrics"], res["lengths"], args.out)
+        print("Đã vẽ lại", args.out + ".png")
+        return
     with open(args.jsonl, encoding="utf-8") as f:
         rows = [json.loads(l) for l in f if l.strip()]
     metrics = analyze(rows, subsets=args.subsets)
