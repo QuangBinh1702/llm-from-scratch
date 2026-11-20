@@ -1,0 +1,200 @@
+% Báo cáo đồ án: LLM từ số 0 – Hướng C (Reasoning & Test-Time Compute)
+% Biên dịch: xelatex main && bibtex main && xelatex main && xelatex main
+\documentclass[10pt,twocolumn,a4paper]{article}
+\usepackage[top=19mm,bottom=25mm,left=17mm,right=17mm,columnsep=6mm]{geometry}
+\usepackage{fontspec}
+\setmainfont{TeX Gyre Termes}
+\usepackage{polyglossia}
+\setdefaultlanguage{vietnamese}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+\newcommand{\TBD}{\textcolor{red}{[chờ kết quả]}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+\title{\Large\bfseries Xây dựng, tối ưu và căn chỉnh mô hình ngôn ngữ lớn từ số 0:\\
+mô hình 14 triệu tham số giải toán đố GSM8K bằng chuỗi tư duy\\ và tính toán lúc suy luận}
+\author{Nguyễn Quang Bình\\ \small Trường Đại học Bách khoa – Đại học Đà Nẵng}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Chúng tôi tự cài đặt toàn bộ một mô hình ngôn ngữ kiểu decoder-only bằng PyTorch thuần:
+tokenizer BPE mức byte, khối Transformer theo kiến trúc LLaMA (RMSNorm, RoPE, SwiGLU),
+KV cache và vòng lặp sinh văn bản theo lô. Mô hình được huấn luyện từ khởi tạo ngẫu nhiên
+trên lời giải Open-R1 và GSM8K train, sau đó tinh chỉnh có giám sát (SFT) với chuỗi tư duy
+dạng \code{<think>...</think>}. Trên tập GSM8K test (1.319 bài) chúng tôi so sánh giải mã
+tham lam, Majority Voting và Best-of-N, báo cáo Pass@1, Pass@$k$ cùng khoảng tin cậy
+bootstrap, và phân tích quan hệ giữa độ dài chuỗi suy luận và độ chính xác. \TBD
+\end{abstract}
+
+\section{Giới thiệu}
+Các mô hình suy luận gần đây như DeepSeek-R1~\citep{deepseek2025r1} cho thấy hai cách tăng
+năng lực giải toán: dạy mô hình viết chuỗi tư duy trước khi trả lời~\citep{wei2022cot}, và
+chi thêm tính toán lúc suy luận bằng cách lấy nhiều mẫu rồi chọn
+lọc~\citep{wang2023selfconsistency,snell2024scaling}. Các kết quả này đều đo trên mô hình hàng
+tỉ tham số. Đồ án đặt câu hỏi ngược lại: với ngân sách của một sinh viên (GPU T4 miễn phí của
+Kaggle, khoảng 30 giờ mỗi tuần) và một mô hình huấn luyện hoàn toàn từ số 0, các kỹ thuật đó
+còn mang lại gì?
+
+Đóng góp của đồ án gồm:
+\begin{enumerate}
+\item Cài đặt từ đầu tokenizer BPE, mô hình Transformer, KV cache và sinh văn bản theo lô
+  có đệm trái, kèm 40 kiểm thử đơn vị; không dùng trọng số hay tokenizer có sẵn.
+\item Đo hiệu năng KV cache trên T4 theo độ dài ngữ cảnh $L\in\{128,512,1024,2048\}$.
+\item Quy trình pretrain $\rightarrow$ SFT chuỗi tư duy, chọn checkpoint bằng một tập dev
+  500 bài tách từ GSM8K train, tập test chỉ chạy một lần.
+\item Đánh giá Majority Voting, Best-of-N và phân tích độ dài suy luận, có khoảng tin cậy.
+\end{enumerate}
+
+\section{Công trình liên quan}
+\textbf{Kiến trúc.} Mô hình theo Transformer decoder~\citep{vaswani2017attention} với các
+cải tiến của LLaMA~\citep{touvron2023llama}: RMSNorm~\citep{zhang2019rmsnorm} đặt trước mỗi
+khối con, mã hóa vị trí xoay RoPE~\citep{su2021roformer}, lớp FFN SwiGLU~\citep{shazeer2020glu}
+và dùng chung ma trận embedding cho đầu ra~\citep{press2017tying}. Tokenizer là BPE~\citep{sennrich2016bpe}
+mức byte như GPT-2~\citep{radford2019gpt2}. KV cache lưu khóa và giá trị của các token đã
+xử lý để mỗi bước sinh chỉ tính cho token mới~\citep{pope2023inference}.
+
+\textbf{Mô hình nhỏ.} TinyStories~\citep{eldan2023tinystories} cho thấy mô hình vài triệu tham số
+vẫn viết được văn bản mạch lạc nếu dữ liệu hẹp và đồng nhất. Theo quy luật
+Chinchilla~\citep{hoffmann2022chinchilla}, ngân sách tối ưu là khoảng 20 token mỗi tham số.
+
+\textbf{Suy luận toán.} GSM8K~\citep{cobbe2021gsm8k} gồm 8,5 nghìn bài toán đố tiểu học, lời giải
+có chú thích phép tính dạng \code{<<48/2=24>>}; bài báo gốc cũng dùng một bộ tính toán ngoài lúc
+giải mã và mô hình kiểm tra (verifier) để chọn lời giải. Self-consistency~\citep{wang2023selfconsistency}
+chọn đáp án xuất hiện nhiều nhất trong các mẫu. Pass@$k$ được ước lượng không chệch theo
+\citet{chen2021codex}. Open-R1~\citep{openr1} công bố bộ OpenR1-Math-220k gồm lời giải dài có
+thẻ \code{<think>} do DeepSeek-R1 sinh ra.
+
+\section{Phương pháp}
+\subsection{Tokenizer}
+Tokenizer BPE mức byte, từ vựng 8.192: 256 byte, 5 token đặc biệt (\code{<pad>}, \code{<bos>},
+\code{<eos>}, \code{<think>}, \code{</think>}) và 7.931 phép ghép. Trước khi ghép, văn bản được
+cắt thành các đoạn bằng biểu thức chính quy; mỗi chữ số là một đoạn riêng để số được biểu diễn
+nhất quán từng chữ số, và mỗi lệnh LaTeX (\code{\textbackslash frac}, \code{\textbackslash cdot})
+là một đoạn riêng. Phép ghép được huấn luyện bằng hàng đợi ưu tiên và cập nhật tăng dần số đếm
+cặp. Kho huấn luyện gồm 1/20 số bài Open-R1 và GSM8K train lặp 5 lần (72,3 triệu ký tự); lặp
+GSM8K giúp từ vựng đời thường không bị ký hiệu LaTeX lấn át (GSM8K test: 2,51 $\rightarrow$
+2,59 ký tự/token, Open-R1 gần như không đổi: 2,46 $\rightarrow$ 2,45).
+
+\subsection{Mô hình}
+Mô hình chính có $d=384$, 6 lớp, 6 đầu chú ý ($d_h=64$), FFN SwiGLU 1.024 chiều, ngữ cảnh
+huấn luyện 1.024 token, tổng 13,77 triệu tham số. Mô hình so sánh có $d=512$, 8 lớp, 8 đầu,
+FFN 1.408, 29,89 triệu tham số. Phép chú ý được cài tay (không dùng
+\code{scaled\_dot\_product\_attention}) với softmax tính ở fp32 để ổn định khi huấn luyện fp16.
+
+\textbf{KV cache.} Mỗi lớp giữ hai tensor $K,V\in\mathbb{R}^{B\times h\times C\times d_h}$ với
+dung lượng $C$ tăng gấp đôi khi đầy, nên tổng chi phí cấp phát là $O(L)$. Bộ nhớ lý thuyết là
+$2\cdot n_\text{layer}\cdot L\cdot d\cdot 2$ byte ở fp16, tức 18,56 MiB khi chứa $2048+64$ token.
+
+\textbf{Sinh theo lô.} Các câu hỏi dài ngắn khác nhau được đệm bên trái. Mỗi hàng có vị trí
+RoPE riêng bắt đầu từ 0 tại token thật đầu tiên, và mặt nạ chú ý che các vị trí đệm (luôn cho
+phép một vị trí chú ý chính nó để tránh softmax toàn $-\infty$). Kiểm thử đảm bảo kết quả sinh
+theo lô trùng với sinh từng câu.
+
+\subsection{Dữ liệu và huấn luyện nền}
+Theo đề bài Hướng C, dữ liệu gồm Open-R1 (tập default) và GSM8K train. Với Open-R1, mỗi bài lấy
+lời giải đúng (\code{math\_verify} hoặc \code{llama} xác nhận), đầy đủ và có thẻ suy luận,
+ngắn nhất; được 93.595 bài. Vì chỉ 1,3\% lời giải Open-R1 vừa 1.024 token, toàn bộ văn bản
+được nối thành một dòng token (ngăn cách bằng \code{<eos>}) và cắt thành cửa sổ ngẫu nhiên.
+GSM8K train trừ 500 bài dev được lặp 5 lần. Tổng 584 triệu token huấn luyện và 3,0 triệu
+token kiểm định.
+
+Huấn luyện dùng AdamW~\citep{loshchilov2019adamw} ($\beta=(0.9,0.95)$, weight decay 0,1, không
+áp lên trọng số chuẩn hóa), learning rate $10^{-3}$ khởi động tuyến tính 1.000 bước rồi giảm
+cosine về $10^{-4}$, 32.768 token mỗi bước, cắt gradient 1,0, độ chính xác hỗn hợp
+fp16~\citep{micikevicius2018mixed}. Hai mô hình chạy song song trên hai GPU T4 của Kaggle,
+mỗi mô hình 420 triệu token (khoảng 30 và 14 token mỗi tham số).
+
+\subsection{SFT với chuỗi tư duy}
+Mỗi mẫu GSM8K train có dạng \code{Question: \{q\}\textbackslash nAnswer: } và câu trả lời
+\code{<think>\{lời giải\}</think> The answer is \{đáp án\}.<eos>}. Lời giải giữ nguyên chú thích
+phép tính \code{<<a*b=c>>} của GSM8K. Mất mát chỉ tính trên phần trả lời. SFT chạy tối đa 20 epoch,
+batch 32, learning rate $3\cdot10^{-4}$, dropout 0,1; cứ 2 epoch đo độ chính xác giải mã tham lam
+trên 200 bài dev và giữ checkpoint tốt nhất.
+
+\subsection{Suy luận và đánh giá}
+\textbf{Trích đáp án.} Lấy số sau ``The answer is'' trong phần sau \code{</think>}; nếu không có
+thì lấy số cuối cùng. Câu trả lời bị cắt do hết độ dài được tính là sai.
+
+\textbf{Bộ tính toán.} Khi văn bản sinh ra kết thúc bằng \code{<<biểu thức=}, kết quả được tính
+bằng một bộ phân tích cú pháp đệ quy trên số hữu tỉ (không dùng \code{eval}) và ép vào chuỗi
+sinh, như \citet{cobbe2021gsm8k}. Chúng tôi báo cáo kết quả có và không có bộ tính toán.
+
+\textbf{Chiến lược.} Với mỗi bài, sinh một lời giải tham lam và $N=20$ mẫu ở nhiệt độ $T$ chọn
+trên dev. Từ $K\le N$ mẫu: (i) \emph{Majority Voting} chọn đáp án nhiều phiếu nhất, hòa thì chọn
+nhóm có tổng log-xác suất trung bình lớn hơn; (ii) \emph{Best-of-N theo log-xác suất} chọn mẫu có
+log-xác suất trung bình mỗi token cao nhất; (iii) \emph{Best-of-N theo bộ kiểm tra}: chấm mẫu theo
+thứ tự (có đáp án và kết thúc đúng, ít phép tính sai nhất, log-xác suất), trong đó phép tính sai
+được phát hiện bằng cách tính lại các chú thích \code{<<...>>}. Kết quả với $K<N$ là trung bình
+trên 200 tập con ngẫu nhiên. Pass@$k=\mathbb{E}\left[1-\binom{n-c}{k}/\binom{n}{k}\right]$.
+Khoảng tin cậy 95\% tính bằng bootstrap theo câu hỏi~\citep{efron1994bootstrap}.
+
+\section{Thực nghiệm}
+\subsection{Hiệu năng KV cache}
+Bảng~\ref{tab:kv} đo trên T4 với mô hình 13,8 triệu tham số, fp16, batch 1, sinh 64 token sau
+một ngữ cảnh dài $L$. Không có cache, mỗi bước phải chạy lại toàn bộ chuỗi nên thời gian mỗi
+token tăng theo $L$ (8,5 $\rightarrow$ 37,6 ms); có cache, thời gian này gần như hằng
+(7,4–7,7 ms) vì ở mô hình nhỏ chi phí bị chi phối bởi việc khởi chạy kernel. Tốc độ ở $L=2048$
+tăng 4,7 lần. Bộ nhớ cache đo được (18,55 MiB ở $L=2048$) khớp công thức lý thuyết. Đỉnh bộ nhớ
+tăng thêm như nhau khi bật và tắt cache vì bị chi phối bởi bước xử lý ngữ cảnh ban đầu, nơi ma
+trận chú ý $L\times L$ có kích thước $h\cdot L^2$.
+
+\begin{table}[t]
+\centering\small
+\caption{KV cache trên T4 (batch 1, fp16, 64 token mới). ms/token là thời gian trung bình mỗi
+token sau token đầu.}
+\label{tab:kv}
+\begin{tabular}{rrrrrr}
+\toprule
+& \multicolumn{3}{c}{Có cache} & \multicolumn{2}{c}{Không cache}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+$L$ & đầu (ms) & ms/tok & tok/s & ms/tok & tok/s\\
+\midrule
+128  & 9,1  & 7,7 & 129 & 8,5  & 117\\
+512  & 10,0 & 7,5 & 132 & 8,1  & 124\\
+1024 & 11,5 & 7,4 & 135 & 11,5 & 87\\
+2048 & 33,8 & 7,6 & 125 & 37,6 & 27\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Huấn luyện nền}
+\TBD
+
+\subsection{SFT}
+\TBD
+
+\subsection{Kết quả trên GSM8K test}
+\TBD
+
+\subsection{Độ dài suy luận và độ chính xác}
+\TBD
+
+\subsection{Phân tích lỗi}
+\TBD
+
+\section{Thảo luận và hạn chế}
+\TBD
+
+\section{Kết luận}
+\TBD
+
+\paragraph{Mã nguồn.} Toàn bộ mã, log và kết quả nằm trong kho GitHub của đồ án; lệnh
+\code{bash run\_all.sh} chạy lại toàn bộ quy trình.
+
+{\small
+\bibliographystyle{plainnat}
+\bibliography{refs}
+}
+\end{document}

@@ -3,3 +3,9 @@ __pycache__/
 data/
 *.pt
 .ipynb_checkpoints/
+report/*.aux
+report/*.log
+report/*.bbl
+report/*.blg
+report/*.out
+report/*.toc
