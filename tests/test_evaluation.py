@@ -60,6 +60,7 @@ def test_arithmetic_check():
     bad = "<think>She sold <<48/2=25>>25 clips. Then 25 + 3 = 30.</think> The answer is 30."
     assert arithmetic_check(bad) == (2, 2)
     assert arithmetic_check("<think>Let x = 5 apples.</think> 5") == (0, 0)
+    assert arithmetic_check("<think>So <<48/2=24>>25 clips.</think>") == (1, 1)    # chép sai kết quả
     assert arithmetic_check("<think>a</think> 3 + 4 = 9 after think") == (0, 0)
 
 

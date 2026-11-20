@@ -140,15 +140,15 @@ def safe_eval(expr):
         return None
 
 
-CALC_RE = re.compile(r"<<([^=<>]+)=([^<>]+)>>")
+CALC_RE = re.compile(r"<<([^=<>]+)=([^<>]+)>>(-?\d[\d,]*(?:\.\d+)?)?")
 EQ_RE = re.compile(r"((?:\d[\d,]*(?:\.\d+)?|\(|\))[\d,\.\s\+\-\*/x×÷\(\)]*?)\s*=\s*\$?(-?\d[\d,]*(?:\.\d+)?)")
 
 
 def arithmetic_check(text):
     """Kiểm tra lại các phép tính trong chuỗi suy luận.
 
-    Đọc cả chú thích máy tính của GSM8K (<<48/2=24>>) và các đẳng thức dạng
-    'a + b = c' trong câu. Trả về (số phép tính đọc được, số phép tính sai).
+    Đọc cả chú thích máy tính của GSM8K (<<48/2=24>>24: phép tính phải đúng và số chép
+    ra sau >> phải bằng kết quả) và các đẳng thức dạng 'a + b = c' trong câu. Trả về (số phép tính đọc được, số phép tính sai).
     """
     think = text.split("</think>", 1)[0]
     checked = wrong = 0
@@ -159,7 +159,10 @@ def arithmetic_check(text):
         if lhs is None or rhs is None:
             continue
         checked += 1
-        wrong += abs(float(lhs) - float(Fraction(rhs))) > 1e-6 * max(1.0, abs(float(lhs)))
+        bad = abs(float(lhs) - float(Fraction(rhs))) > 1e-6 * max(1.0, abs(float(lhs)))
+        copied = normalize_number(m.group(3)) if m.group(3) else None
+        bad = bad or (copied is not None and copied != rhs)     # chép sai kết quả ra sau >>
+        wrong += bad
     for m in EQ_RE.finditer(think):
         if any(a <= m.start() < b for a, b in spans):
             continue
