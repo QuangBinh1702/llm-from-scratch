@@ -1,0 +1,15 @@
+{
+  "meta": {"device": "Tesla T4", "dtype": "torch.float16", "params": 13767552, "batch": 16, "new_tokens": 64,
+           "weights": "random init (timing does not depend on weights)",
+           "source": "Kaggle notebook llm-w2-pretrain, version 1 (2026-11-20), values rounded from the run log"},
+  "rows": [
+    {"L": 128, "kv_cache": true, "first_token_ms": 12.32, "next_token_ms": 7.74, "tokens_per_s": 2050.6, "peak_extra_vram_mb": 51.4, "kv_cache_mb": 26.86},
+    {"L": 128, "kv_cache": false, "first_token_ms": 9.34, "next_token_ms": 11.93, "tokens_per_s": 1346.1, "peak_extra_vram_mb": 47.2, "kv_cache_mb": 0.0},
+    {"L": 512, "kv_cache": true, "first_token_ms": 51.25, "next_token_ms": 7.99, "tokens_per_s": 1847.4, "peak_extra_vram_mb": 340.3, "kv_cache_mb": 80.86},
+    {"L": 512, "kv_cache": false, "first_token_ms": 57.87, "next_token_ms": 62.68, "tokens_per_s": 255.6, "peak_extra_vram_mb": 339.4, "kv_cache_mb": 0.0},
+    {"L": 1024, "kv_cache": true, "first_token_ms": 158.85, "next_token_ms": 7.78, "tokens_per_s": 1578.2, "peak_extra_vram_mb": 1150.0, "kv_cache_mb": 152.86},
+    {"L": 1024, "kv_cache": false, "first_token_ms": 171.32, "next_token_ms": 187.47, "tokens_per_s": 85.5, "peak_extra_vram_mb": 1147.0, "kv_cache_mb": 0.0},
+    {"L": 2048, "kv_cache": true, "first_token_ms": 549.86, "next_token_ms": 7.7, "tokens_per_s": 988.8, "peak_extra_vram_mb": 4213.0, "kv_cache_mb": 296.86},
+    {"L": 2048, "kv_cache": false, "first_token_ms": 636.77, "next_token_ms": 713.9, "tokens_per_s": 22.5, "peak_extra_vram_mb": 4208.4, "kv_cache_mb": 0.0}
+  ]
+}
