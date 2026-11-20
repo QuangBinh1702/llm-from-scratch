@@ -1,0 +1,14 @@
+{
+  "meta": {"device": "Tesla T4", "dtype": "torch.float16", "params": 13767552, "batch": 1, "new_tokens": 64,
+           "source": "Kaggle notebook llm-w2-data-smoke, version 1 (2026-11-20)"},
+  "rows": [
+    {"L": 128,  "kv_cache": true,  "first_token_ms": 9.14,  "next_token_ms": 7.71,  "tokens_per_s": 129.4, "peak_extra_vram_mb": 2.9,   "kv_cache_mb": 1.68},
+    {"L": 128,  "kv_cache": false, "first_token_ms": 8.28,  "next_token_ms": 8.52,  "tokens_per_s": 117.4, "peak_extra_vram_mb": 2.8,   "kv_cache_mb": 0.0},
+    {"L": 512,  "kv_cache": true,  "first_token_ms": 9.95,  "next_token_ms": 7.52,  "tokens_per_s": 132.3, "peak_extra_vram_mb": 21.4,  "kv_cache_mb": 5.05},
+    {"L": 512,  "kv_cache": false, "first_token_ms": 8.96,  "next_token_ms": 8.07,  "tokens_per_s": 123.7, "peak_extra_vram_mb": 21.4,  "kv_cache_mb": 0.0},
+    {"L": 1024, "kv_cache": true,  "first_token_ms": 11.50, "next_token_ms": 7.35,  "tokens_per_s": 134.8, "peak_extra_vram_mb": 72.8,  "kv_cache_mb": 9.55},
+    {"L": 1024, "kv_cache": false, "first_token_ms": 11.36, "next_token_ms": 11.47, "tokens_per_s": 87.2,  "peak_extra_vram_mb": 74.7,  "kv_cache_mb": 0.0},
+    {"L": 2048, "kv_cache": true,  "first_token_ms": 33.76, "next_token_ms": 7.59,  "tokens_per_s": 125.1, "peak_extra_vram_mb": 267.5, "kv_cache_mb": 18.55},
+    {"L": 2048, "kv_cache": false, "first_token_ms": 34.83, "next_token_ms": 37.60, "tokens_per_s": 26.6,  "peak_extra_vram_mb": 267.0, "kv_cache_mb": 0.0}
+  ]
+}
