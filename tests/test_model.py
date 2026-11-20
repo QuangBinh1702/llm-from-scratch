@@ -5,7 +5,7 @@ import sys
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from llm.generate import generate
+from llm.generate import generate, generate_batch
 from llm.model import GPT, KVCache, ModelConfig, apply_rope, rope_tables
 
 torch.manual_seed(0)
@@ -172,6 +172,31 @@ def test_force_fn_overrides_tokens():
     free = generate(m, [9, 9], 8)[0]
     assert free["n_forced"] == 0
     assert abs(free["mean_logprob"] * len(free["tokens"]) - free["logprob"]) < 1e-6
+
+
+def test_batched_prompts_with_left_padding_match_individual():
+    m = small_model()
+    prompts = [[5, 17, 42, 3, 8, 1, 9], [7], [11, 12, 13], [40, 41, 42, 43, 44, 45, 46]]
+    for use_cache in (True, False):
+        batched = generate_batch(m, prompts, 12, use_cache=use_cache, check_every=1)
+        for p, b in zip(prompts, batched):
+            single = generate(m, p, 12)[0]
+            assert b["tokens"] == single["tokens"], (use_cache, p)
+            assert abs(b["logprob"] - single["logprob"]) < 1e-4
+
+
+def test_batched_logits_match_unpadded_forward():
+    m = small_model()
+    a, b = [3, 4, 5, 6, 7, 8], [9, 10]
+    ref_b, _ = m(torch.tensor([b]))
+    idx = torch.tensor([a, [0] * 4 + b])
+    pos = torch.tensor([list(range(6)), [0, 0, 0, 0, 0, 1]])
+    real = torch.tensor([[True] * 6, [False] * 4 + [True] * 2])
+    causal = torch.ones(6, 6, dtype=torch.bool).tril()
+    mask = (causal[None] & (real[:, None, :] | torch.eye(6, dtype=torch.bool)[None]))[:, None]
+    out, _ = m(idx, positions=pos, attn_mask=mask)
+    assert torch.allclose(out[1, 4:], ref_b[0], atol=1e-10)
+    assert torch.isfinite(out).all()
 
 
 if __name__ == "__main__":

@@ -71,7 +71,8 @@ def rope_tables(head_dim, max_len, base=10000.0):
 def apply_rope(x, cos, sin):
     """Quay từng cặp chiều (i, i + head_dim/2) của x theo góc của vị trí tương ứng.
 
-    x: (B, H, T, head_dim); cos, sin: (T, head_dim / 2).
+    x: (B, H, T, head_dim); cos, sin: (T, head_dim / 2) dùng chung cho cả batch,
+    hoặc (B, 1, T, head_dim / 2) khi mỗi chuỗi có vị trí riêng.
     """
     half = x.shape[-1] // 2
     xf = _upcast(x)
@@ -140,7 +141,7 @@ class CausalSelfAttention(nn.Module):
         self.wo = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
         self.dropout = nn.Dropout(cfg.dropout)
 
-    def forward(self, x, cos, sin, cache=None, layer_idx=0):
+    def forward(self, x, cos, sin, cache=None, layer_idx=0, attn_mask=None):
         B, T, C = x.shape
         q = self.wq(x).view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
         k = self.wk(x).view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
@@ -154,7 +155,10 @@ class CausalSelfAttention(nn.Module):
         Tk = k.shape[2]
 
         scores = (q @ k.transpose(-2, -1)) * (1.0 / math.sqrt(self.head_dim))
-        if T > 1:
+        if attn_mask is not None:
+            # Mask tường minh (B, 1, T, Tk), dùng khi các chuỗi trong batch có đệm bên trái.
+            scores = scores.masked_fill(~attn_mask, float("-inf"))
+        elif T > 1:
             # Truy vấn thứ i (vị trí tuyệt đối past + i) chỉ được nhìn khóa j <= past + i.
             mask = torch.ones(T, Tk, dtype=torch.bool, device=x.device).tril(diagonal=past)
             scores = scores.masked_fill(~mask, float("-inf"))
@@ -186,8 +190,8 @@ class Block(nn.Module):
         self.ffn_norm = RMSNorm(cfg.d_model, cfg.norm_eps)
         self.ffn = SwiGLU(cfg)
 
-    def forward(self, x, cos, sin, cache=None, layer_idx=0):
-        x = x + self.attn(self.attn_norm(x), cos, sin, cache, layer_idx)
+    def forward(self, x, cos, sin, cache=None, layer_idx=0, attn_mask=None):
+        x = x + self.attn(self.attn_norm(x), cos, sin, cache, layer_idx, attn_mask)
         return x + self.ffn(self.ffn_norm(x))
 
 
@@ -224,24 +228,33 @@ class GPT(nn.Module):
     def new_cache(self, initial_capacity=256):
         return KVCache(self.cfg.n_layers, initial_capacity)
 
-    def forward(self, idx, targets=None, cache=None, last_only=False):
+    def forward(self, idx, targets=None, cache=None, last_only=False, positions=None, attn_mask=None):
         """idx: (B, T) ID token.
 
         targets: (B, T) ID mục tiêu, -100 ở vị trí không tính loss. Có targets thì
         trả về (logits, loss), không có thì loss = None.
         cache: KVCache để sinh tự hồi quy; idx khi đó chỉ chứa các token mới.
         last_only: chỉ tính logits ở vị trí cuối (tiết kiệm khi sinh).
+        positions: (B, T) vị trí RoPE riêng cho từng chuỗi (khi đệm bên trái); mặc định
+            là start, start + 1, ... chung cho cả batch.
+        attn_mask: (B, 1, T, Tk) bool, True = được nhìn; mặc định là mask nhân quả.
         """
         B, T = idx.shape
         start = cache.length if cache is not None else 0
-        if start + T > self.cfg.rope_max_len:
-            raise ValueError(f"Chuỗi dài {start + T} vượt rope_max_len = {self.cfg.rope_max_len}")
-        cos = self.rope_cos[start:start + T]
-        sin = self.rope_sin[start:start + T]
+        if positions is None:
+            if start + T > self.cfg.rope_max_len:
+                raise ValueError(f"Chuỗi dài {start + T} vượt rope_max_len = {self.cfg.rope_max_len}")
+            cos = self.rope_cos[start:start + T]
+            sin = self.rope_sin[start:start + T]
+        else:
+            if int(positions.max()) >= self.cfg.rope_max_len:
+                raise ValueError(f"Vị trí {int(positions.max())} vượt rope_max_len = {self.cfg.rope_max_len}")
+            cos = self.rope_cos[positions].unsqueeze(1)          # (B, 1, T, head_dim / 2)
+            sin = self.rope_sin[positions].unsqueeze(1)
 
         x = self.drop(self.tok_emb(idx))
         for i, layer in enumerate(self.layers):
-            x = layer(x, cos, sin, cache, i)
+            x = layer(x, cos, sin, cache, i, attn_mask)
         if cache is not None:
             cache.advance(T)
         x = self.norm(x)
