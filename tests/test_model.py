@@ -157,6 +157,23 @@ def test_can_overfit_tiny_batch():
     assert loss.item() < 0.1 * first, (first, loss.item())
 
 
+def test_force_fn_overrides_tokens():
+    m = small_model()
+    calls = []
+
+    def force(row, toks):
+        calls.append((row, list(toks)))
+        return [11, 12] if len(toks) == 2 else None
+
+    outs = generate(m, [9, 9], 8, num_samples=2, temperature=1.0, force_fn=force,
+                    generator=torch.Generator().manual_seed(0))
+    for o in outs:
+        assert o["tokens"][2:4] == [11, 12] and o["n_forced"] == 2
+    free = generate(m, [9, 9], 8)[0]
+    assert free["n_forced"] == 0
+    assert abs(free["mean_logprob"] * len(free["tokens"]) - free["logprob"]) < 1e-6
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
     for name, fn in tests:
