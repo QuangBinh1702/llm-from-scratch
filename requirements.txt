@@ -1,0 +1,8 @@
+# Mô hình, tokenizer và vòng huấn luyện chỉ cần torch và numpy.
+torch>=2.1
+numpy>=1.24
+# Tải dữ liệu Open-R1 và GSM8K từ Hugging Face Hub (chỉ dùng để đọc dữ liệu).
+datasets>=2.14
+# Ghi log và vẽ biểu đồ.
+tensorboard>=2.12
+matplotlib>=3.7
