@@ -4,8 +4,8 @@ import sys
 from math import comb
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from llm.evaluation import (arithmetic_check, extract_answer, gold_answer, majority_vote,
-                            normalize_number, pass_at_k, safe_eval)
+from llm.evaluation import (arithmetic_check, extract_answer, extract_answer_base, gold_answer, majority_vote,
+                            mcnemar_exact, normalize_number, pass_at_k, safe_eval, wilson_ci)
 
 
 def test_normalize_number():
@@ -62,6 +62,24 @@ def test_arithmetic_check():
     assert arithmetic_check("<think>Let x = 5 apples.</think> 5") == (0, 0)
     assert arithmetic_check("<think>So <<48/2=24>>25 clips.</think>") == (1, 1)    # chép sai kết quả
     assert arithmetic_check("<think>a</think> 3 + 4 = 9 after think") == (0, 0)
+
+
+def test_strict_and_base_extraction():
+    assert extract_answer("<think>x</think> so it is 5 then 7", strict=True) is None
+    assert extract_answer("<think>x</think> The answer is 7.", strict=True) == "7"
+    assert extract_answer("The answer is 9.", strict=True, require_think=False) == "9"
+    assert extract_answer("The answer is 9.") is None
+    assert extract_answer_base("48/2 = 24\n#### 1,200 and 5") == "1200"
+    assert extract_answer_base("so 3 then 4") == "4"
+
+
+def test_wilson_and_mcnemar():
+    lo, hi = wilson_ci(0, 100)
+    assert lo == 0 and 0.03 < hi < 0.04                 # quy tắc ~3/n khi không có ca đúng nào
+    lo, hi = wilson_ci(50, 100)
+    assert abs(lo - 0.4038) < 1e-3 and abs(hi - 0.5962) < 1e-3
+    assert mcnemar_exact(0, 0) == 1.0 and mcnemar_exact(5, 5) == 1.0
+    assert abs(mcnemar_exact(0, 6) - 2 / 64) < 1e-12   # 6 lần cùng một phía: p = 2 * (1/2)^6
 
 
 if __name__ == "__main__":

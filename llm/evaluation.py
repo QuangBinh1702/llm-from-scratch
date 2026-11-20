@@ -26,17 +26,64 @@ def gold_answer(gsm8k_answer_field):
     return normalize_number(gsm8k_answer_field.split("####")[-1])
 
 
-def extract_answer(text):
-    """Đáp án của mô hình: ưu tiên số sau 'The answer is' nằm sau </think>; không có thì
-    lấy số cuối cùng sau </think>. Thiếu </think> thì coi như không có đáp án."""
-    if "</think>" not in text:
+ANSWER_RE = re.compile(r"answer is\s*\$?\s*(" + NUMBER_RE.pattern + ")", flags=re.IGNORECASE)
+
+
+def extract_answer(text, strict=False, require_think=True):
+    """Đáp án của mô hình, đọc trong phần sau </think>.
+
+    strict=True : chỉ nhận số ngay sau 'The answer is' (dùng cho số liệu chính).
+    strict=False: không có câu đó thì lấy số cuối cùng (cách chấm dễ dãi, để so sánh).
+    require_think=True: thiếu </think> thì coi như không có đáp án; False dùng cho mô hình
+    SFT không có chuỗi tư duy (đọc cả văn bản).
+    """
+    if "</think>" in text:
+        tail = text.split("</think>", 1)[1]
+    elif require_think:
         return None
-    tail = text.split("</think>", 1)[1]
-    m = re.search(r"answer is\s*\$?\s*(" + NUMBER_RE.pattern + ")", tail, flags=re.IGNORECASE)
+    else:
+        tail = text
+    m = ANSWER_RE.search(tail)
     if m:
         return normalize_number(m.group(1))
+    if strict:
+        return None
     nums = NUMBER_RE.findall(tail)
     return normalize_number(nums[-1]) if nums else None
+
+
+def extract_answer_base(text):
+    """Đáp án của mô hình nền (chưa SFT) viết theo kiểu GSM8K: số sau '####', không có thì số cuối."""
+    if "####" in text:
+        nums = NUMBER_RE.findall(text.split("####", 1)[1])
+        if nums:
+            return normalize_number(nums[0])
+    nums = NUMBER_RE.findall(text)
+    return normalize_number(nums[-1]) if nums else None
+
+
+def wilson_ci(k, n, z=1.959964):
+    """Khoảng tin cậy Wilson 95% cho tỷ lệ k/n; đáng tin hơn bootstrap khi k rất nhỏ."""
+    if n == 0:
+        return (0.0, 1.0)
+    p = k / n
+    den = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / den
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return (max(0.0, centre - half), min(1.0, centre + half))
+
+
+def mcnemar_exact(b, c):
+    """p-value hai phía của kiểm định McNemar chính xác.
+
+    b: số bài cách A đúng mà B sai; c: số bài A sai mà B đúng. Dưới H0, b ~ Binomial(b+c, 1/2).
+    """
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n
+    return min(1.0, 2 * tail)
 
 
 def majority_vote(answers, scores=None):
