@@ -6,8 +6,12 @@
       bon_lp   : Best-of-N theo mean log-prob của mô hình
       bon_ver  : Best-of-N theo bộ kiểm tra tự viết (đủ đáp án > ít phép tính sai > log-prob)
       vote_ver : bỏ phiếu chỉ giữa các mẫu không có phép tính sai và không bị cắt
-  - Khoảng tin cậy 95% bằng bootstrap theo câu hỏi, so sánh từng cặp với greedy
-  - Độ dài chuỗi suy luận (<think>) và độ chính xác, phân tích TRONG cùng một bài
+  - Khoảng tin cậy 95%: Wilson cho tỷ lệ đúng/sai (greedy, các phương pháp ở K = N), bootstrap theo
+    câu hỏi cho các chỉ số trung bình; kiểm định McNemar chính xác khi so từng cặp với greedy
+  - Mức may rủi: đáp án ghép ngẫu nhiên với câu hỏi khác, và đáp án hằng tốt nhất
+  - Thống kê bỏ phiếu: tỷ lệ bài phải phân xử hòa phiếu, phân bố số phiếu của đáp án thắng
+  - Bước đầu đúng: kết quả phép tính <<...>> đầu tiên có khớp lời giải chuẩn không
+  - Độ dài chuỗi suy luận (<think>) và độ chính xác (bỏ các mẫu bị cắt), phân tích TRONG cùng một bài
   - Phân loại lỗi của greedy và trích ví dụ cho phần Error Analysis
 
 Ví dụ:
@@ -22,7 +26,7 @@ import statistics
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from llm.evaluation import majority_vote, pass_at_k
+from llm.evaluation import CALC_RE, majority_vote, mcnemar_exact, normalize_number, pass_at_k, wilson_ci
 
 
 def pick_maj(sub):
@@ -102,8 +106,11 @@ def spearman(x, y):
 
 
 def length_analysis(rows):
-    pts = [(s["think_tokens"], s["correct"]) for r in rows for s in r["samples"] if s["think_tokens"] is not None]
-    res = {"n_samples_with_think": len(pts)}
+    # Mẫu bị cắt vì hết độ dài luôn bị tính sai và luôn dài: để riêng, không đưa vào tương quan.
+    all_s = [s for r in rows for s in r["samples"]]
+    pts = [(s["think_tokens"], s["correct"]) for s in all_s if s["think_tokens"] is not None and s["stopped"]]
+    res = {"n_samples_with_think": len(pts), "n_samples_truncated": sum(not s["stopped"] for s in all_s),
+           "n_samples_total": len(all_s)}
     if len(pts) < 10:
         return res
     lens = sorted(p[0] for p in pts)
@@ -117,8 +124,9 @@ def length_analysis(rows):
     # Trong cùng một bài: lời giải đúng dài hơn hay ngắn hơn lời giải sai?
     diffs, longer = [], 0
     for r in rows:
-        ok = [s["think_tokens"] for s in r["samples"] if s["correct"] and s["think_tokens"] is not None]
-        bad = [s["think_tokens"] for s in r["samples"] if not s["correct"] and s["think_tokens"] is not None]
+        ok = [s["think_tokens"] for s in r["samples"] if s["correct"] and s["think_tokens"] is not None and s["stopped"]]
+        bad = [s["think_tokens"] for s in r["samples"]
+               if not s["correct"] and s["think_tokens"] is not None and s["stopped"]]
         if ok and bad:
             d = statistics.mean(ok) - statistics.mean(bad)
             diffs.append(d)
@@ -129,7 +137,7 @@ def length_analysis(rows):
                                  "ci95": [lo, hi], "share_correct_longer": longer / len(diffs)}
     # Độ dài so với số bước của lời giải chuẩn (độ khó)
     steps = [(r["reference"].count("<<"), statistics.mean([s["think_tokens"] for s in r["samples"]
-              if s["think_tokens"] is not None] or [0])) for r in rows]
+              if s["think_tokens"] is not None and s["stopped"]] or [0])) for r in rows]
     res["spearman_gold_steps_vs_length"] = spearman([a for a, _ in steps], [b for _, b in steps])
     return res
 
@@ -157,6 +165,8 @@ def error_analysis(rows, per_type=4):
 
 
 def plot(metrics, lengths, out):
+    if not metrics.get("n_samples"):
+        return
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -189,24 +199,94 @@ def plot(metrics, lengths, out):
     fig.savefig(out + ".png", dpi=150)
 
 
+def first_result(text):
+    """Kết quả của chú thích phép tính <<biểu thức=kết quả>> đầu tiên, hoặc None."""
+    m = CALC_RE.search(text.split("</think>", 1)[0])
+    return normalize_number(m.group(2)) if m else None
+
+
+def chance_baselines(rows, iters=200, seed=0):
+    """Mức đúng do may rủi: ghép đáp án của mô hình với đáp án chuẩn của một câu hỏi khác."""
+    rng = random.Random(seed)
+    golds = [r["gold"] for r in rows]
+    n = len(rows)
+    greedy_hits, any_hits = [], []
+    for _ in range(iters):
+        perm = list(range(n))
+        rng.shuffle(perm)
+        greedy_hits.append(sum(rows[i]["greedy"]["answer"] == golds[perm[i]] for i in range(n)) / n)
+        any_hits.append(sum(any(s["answer"] == golds[perm[i]] for s in rows[i]["samples"]) for i in range(n)) / n)
+    counts = {}
+    for g in golds:
+        counts[g] = counts.get(g, 0) + 1
+    best_const, best_n = max(counts.items(), key=lambda kv: kv[1])
+    return {"shuffled_gold_greedy": statistics.mean(greedy_hits),
+            "shuffled_gold_any_sample": statistics.mean(any_hits) if rows[0]["samples"] else None,
+            "best_constant_answer": best_const, "best_constant_acc": best_n / n}
+
+
+def vote_stats(rows):
+    """Bỏ phiếu trên toàn bộ N mẫu: bao nhiêu bài phải phân xử hòa phiếu, đáp án thắng được mấy phiếu."""
+    tie, decided, mode_sizes = 0, 0, {}
+    for r in rows:
+        ans = [s["answer"] for s in r["samples"] if s["answer"] is not None]
+        if not ans:
+            mode_sizes["0"] = mode_sizes.get("0", 0) + 1
+            continue
+        c = {}
+        for a in ans:
+            c[a] = c.get(a, 0) + 1
+        top = max(c.values())
+        decided += 1
+        tie += sum(v == top for v in c.values()) > 1
+        mode_sizes[str(top)] = mode_sizes.get(str(top), 0) + 1
+    return {"n_with_answer": decided, "share_tie_break": tie / max(decided, 1),
+            "winner_votes_hist": dict(sorted(mode_sizes.items(), key=lambda kv: int(kv[0])))}
+
+
 def analyze(rows, ks=None, subsets=200, seed=0):
     n = min(len(r["samples"]) for r in rows)
-    ks = ks or [k for k in (1, 2, 3, 5, 10, 20, 40) if k <= n]
+    ks = ks or sorted({k for k in (1, 2, 3, 5, 10, 20, 40) if k <= n} | ({n} if n else set()))
     rng = random.Random(seed)
     greedy = [float(r["greedy"]["correct"]) for r in rows]
-    metrics = {"n_questions": len(rows), "n_samples": n, "ks": ks,
+    n_ok = int(sum(greedy))
+    metrics = {"n_questions": len(rows), "n_samples": n, "ks": ks, "mode": rows[0].get("mode", "cot"),
                "temperature": rows[0].get("temperature"), "calculator": rows[0].get("calculator"),
-               "greedy": {"acc": statistics.mean(greedy), "ci95": bootstrap_ci(greedy)},
+               "greedy": {"acc": statistics.mean(greedy), "n_correct": n_ok, "ci95": wilson_ci(n_ok, len(rows)),
+                          "acc_lenient": statistics.mean(r["greedy"].get("correct_lenient", r["greedy"]["correct"])
+                                                         for r in rows),
+                          "share_truncated": statistics.mean(not r["greedy"]["stopped"] for r in rows)},
+               "chance": chance_baselines(rows)}
+    firsts = [(first_result(r["greedy"]["text"]), first_result("<think>" + r["reference"] + "</think>"))
+              for r in rows]
+    firsts = [(m, g) for m, g in firsts if g is not None]
+    if firsts:
+        metrics["greedy"]["first_step_correct"] = sum(m == g for m, g in firsts) / len(firsts)
+    nlls = [r["gold_nll"] for r in rows if r.get("gold_nll") is not None]
+    if nlls:
+        metrics["gold_nll_mean"] = statistics.mean(nlls)
+    if n == 0:
+        return metrics
+    metrics.update({
                "pass_at_k": {str(k): statistics.mean(pass_at_k(len(r["samples"]), sum(s["correct"] for s in r["samples"]), k)
                                                      for r in rows) for k in ks},
-               "at_k": {}}
+               "at_k": {}, "votes": vote_stats(rows)})
+    p1 = [sum(s["correct"] for s in r["samples"]) / len(r["samples"]) for r in rows]
+    metrics["pass1_sampled"] = {"acc": statistics.mean(p1), "ci95": bootstrap_ci(p1)}
     for k in ks:
         scores = per_question_scores(rows, k, subsets, rng)
         metrics["at_k"][str(k)] = {}
         for m, v in scores.items():
             d, lo, hi = paired_diff_ci(v, greedy)
-            metrics["at_k"][str(k)][m] = {"acc": statistics.mean(v), "ci95": bootstrap_ci(v),
-                                          "minus_greedy": d, "minus_greedy_ci95": [lo, hi]}
+            entry = {"acc": statistics.mean(v), "ci95": bootstrap_ci(v),
+                     "minus_greedy": d, "minus_greedy_ci95": [lo, hi]}
+            if k == n:          # dùng hết N mẫu: kết quả mỗi bài là đúng/sai, dùng Wilson và McNemar
+                won = sum(x == 1 and y == 0 for x, y in zip(v, greedy))
+                lost = sum(x == 0 and y == 1 for x, y in zip(v, greedy))
+                entry.update({"n_correct": int(sum(v)), "ci95": wilson_ci(int(sum(v)), len(v)),
+                              "vs_greedy_wins": won, "vs_greedy_losses": lost,
+                              "mcnemar_p": mcnemar_exact(won, lost)})
+            metrics["at_k"][str(k)][m] = entry
     samples = [s for r in rows for s in r["samples"]]
     metrics["sample_stats"] = {
         "acc_single_sample": statistics.mean(s["correct"] for s in samples),
@@ -220,18 +300,44 @@ def analyze(rows, ks=None, subsets=200, seed=0):
 def write_markdown(metrics, lengths, errors, path):
     pct = lambda x: f"{100 * x:.2f}%"
     ci = lambda c: f"[{100 * c[0]:.2f}, {100 * c[1]:.2f}]"
-    lines = [f"# Kết quả: {metrics['n_questions']} bài, {metrics['n_samples']} mẫu/bài, "
+    g = metrics["greedy"]
+    ch = metrics["chance"]
+    lines = [f"# Kết quả: {metrics['n_questions']} bài, {metrics['n_samples']} mẫu/bài, chế độ {metrics['mode']}, "
              f"T = {metrics['temperature']}, máy tính: {'bật' if metrics['calculator'] else 'tắt'}", "",
-             f"Greedy: {pct(metrics['greedy']['acc'])} (KTC 95% {ci(metrics['greedy']['ci95'])})", "",
-             "| K | Pass@K | Majority | Best-of-N (log-prob) | Best-of-N (kiểm tra) | Bỏ phiếu sau lọc |",
-             "| --- | --- | --- | --- | --- | --- |"]
-    for k in metrics["ks"]:
-        a = metrics["at_k"][str(k)]
-        lines.append(f"| {k} | {pct(metrics['pass_at_k'][str(k)])} | " + " | ".join(
-            f"{pct(a[m]['acc'])} ({100 * a[m]['minus_greedy']:+.2f})" for m in METHODS) + " |")
-    lines += ["", "Trong ngoặc: chênh lệch so với greedy (điểm %). KTC 95% của chênh lệch nằm trong metrics.json.", "",
-              "## Độ dài chuỗi suy luận", "```", json.dumps(lengths, ensure_ascii=False, indent=2), "```", "",
-              f"## Lỗi của greedy: {errors['n_wrong']} bài sai", "", json.dumps(errors["counts"], ensure_ascii=False), ""]
+             f"- Greedy (trích nghiêm): {pct(g['acc'])} = {g['n_correct']}/{metrics['n_questions']} "
+             f"(Wilson 95% {ci(g['ci95'])}); trích dễ dãi: {pct(g['acc_lenient'])}; bị cắt: {pct(g['share_truncated'])}",
+             f"- Mức may rủi: ghép đáp án với câu hỏi khác {pct(ch['shuffled_gold_greedy'])} (greedy)"
+             + (f", {pct(ch['shuffled_gold_any_sample'])} (ít nhất 1 trong N mẫu)" if ch["shuffled_gold_any_sample"]
+                is not None else "")
+             + f"; đáp án hằng tốt nhất ({ch['best_constant_answer']}): {pct(ch['best_constant_acc'])}"]
+    if "first_step_correct" in g:
+        lines.append(f"- Phép tính đầu tiên cho kết quả khớp lời giải chuẩn (greedy): {pct(g['first_step_correct'])}")
+    if "gold_nll_mean" in metrics:
+        lines.append(f"- NLL trung bình mỗi token của lời giải chuẩn (teacher forcing): {metrics['gold_nll_mean']:.4f}")
+    if metrics["n_samples"]:
+        p1 = metrics["pass1_sampled"]
+        v = metrics["votes"]
+        lines += [f"- Pass@1 theo mẫu (T = {metrics['temperature']}): {pct(p1['acc'])} (bootstrap 95% {ci(p1['ci95'])})",
+                  f"- Bỏ phiếu trên {metrics['n_samples']} mẫu: {pct(v['share_tie_break'])} số bài phải phân xử hòa phiếu; "
+                  f"số phiếu của đáp án thắng: {json.dumps(v['winner_votes_hist'])}", "",
+                  "| K | Pass@K | Majority | Best-of-N (log-prob) | Best-of-N (kiểm tra) | Bỏ phiếu sau lọc |",
+                  "| --- | --- | --- | --- | --- | --- |"]
+        for k in metrics["ks"]:
+            a = metrics["at_k"][str(k)]
+            lines.append(f"| {k} | {pct(metrics['pass_at_k'][str(k)])} | " + " | ".join(
+                f"{pct(a[m]['acc'])} ({100 * a[m]['minus_greedy']:+.2f})" for m in METHODS) + " |")
+        lines += ["", "Trong ngoặc: chênh lệch so với greedy (điểm %). Với K < N là trung bình trên các tập con ngẫu nhiên.", "",
+                  f"So với greedy khi dùng cả {metrics['n_samples']} mẫu (McNemar chính xác):", ""]
+        for m in METHODS:
+            e = metrics["at_k"][str(metrics["n_samples"])][m] if str(metrics["n_samples"]) in metrics["at_k"] else None
+            if e and "mcnemar_p" in e:
+                lines.append(f"- {m}: {e['n_correct']} bài đúng, Wilson {ci(e['ci95'])}; thắng {e['vs_greedy_wins']}, "
+                             f"thua {e['vs_greedy_losses']}, p = {e['mcnemar_p']:.3g}")
+        if metrics["calculator"]:
+            lines += ["", "Lưu ý: khi bật máy tính, mọi chú thích <<...>> đều đúng do bị ép, nên Best-of-N (kiểm tra) "
+                          "chỉ còn xét câu trả lời đầy đủ và log-prob."]
+    lines += ["", "## Độ dài chuỗi suy luận (bỏ các mẫu bị cắt)", "```", json.dumps(lengths, ensure_ascii=False, indent=2),
+              "```", "", f"## Lỗi của greedy: {errors['n_wrong']} bài sai", "", json.dumps(errors["counts"], ensure_ascii=False), ""]
     for t, exs in errors["examples"].items():
         lines.append(f"### {t}")
         for e in exs:
