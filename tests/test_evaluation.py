@@ -1,0 +1,71 @@
+"""Kiểm thử phần chấm điểm GSM8K. Chạy:  python tests/test_evaluation.py"""
+import os
+import sys
+from math import comb
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from llm.evaluation import (arithmetic_check, extract_answer, gold_answer, majority_vote,
+                            normalize_number, pass_at_k, safe_eval)
+
+
+def test_normalize_number():
+    cases = {"1,234": "1234", "$7": "7", "3.0": "3", "3.50": "3.5", "-12": "-12", "0.25": "0.25",
+             "18.": "18", "abc": None, "": None, None: None, ".5": "0.5"}
+    for s, want in cases.items():
+        assert normalize_number(s) == want, (s, normalize_number(s))
+
+
+def test_gold_answer():
+    assert gold_answer("Natalia sold 48/2 = <<48/2=24>>24 clips.\n#### 72") == "72"
+    assert gold_answer("... #### 1,000") == "1000"
+
+
+def test_extract_answer():
+    assert extract_answer("<think>48/2=24, 48+24=72</think> The answer is 72.") == "72"
+    assert extract_answer("<think>x</think> The answer is $1,250.00") == "1250"
+    assert extract_answer("<think>x</think> so it is 5 then 7") == "7"
+    assert extract_answer("<think>the answer is 72</think>") is None     # số chỉ nằm trong think
+    assert extract_answer("The answer is 72") is None                   # thiếu </think>
+    assert extract_answer("<think>a</think> The answer is -3.") == "-3"
+
+
+def test_majority_vote():
+    assert majority_vote(["5", "7", "5", None, "7", "5"]) == "5"
+    assert majority_vote([None, None]) is None
+    assert majority_vote(["7", "5"]) == "7"                        # hòa: chọn đáp án xuất hiện trước
+    assert majority_vote(["7", "5", "5", "7"], scores=[-9, -1, -1, -9]) == "5"
+
+
+def test_pass_at_k_matches_brute_force():
+    import itertools
+    for n in range(1, 7):
+        for c in range(n + 1):
+            for k in range(1, n + 1):
+                items = [1] * c + [0] * (n - c)
+                hits = sum(any(s) for s in itertools.combinations(items, k))
+                assert abs(pass_at_k(n, c, k) - hits / comb(n, k)) < 1e-12
+
+
+def test_safe_eval_rejects_code():
+    assert safe_eval("48/2") == 24 and safe_eval("(3+4)*2") == 14 and safe_eval("3 x 4") == 12
+    assert safe_eval("-3 + 2 * (4 - 1)") == 3 and safe_eval("1/3*3") == 1
+    assert safe_eval("2.5*4") == 10 and safe_eval("1,000 + 1") == 1001
+    for bad in ["__import__('os')", "2**100000", "1/0", "open('f')", "a+b", "(1+2", "1+2)", "", "3 4"]:
+        assert safe_eval(bad) is None, bad
+
+
+def test_arithmetic_check():
+    good = "<think>She sold 48/2 = <<48/2=24>>24 clips. In total 48+24 = 72.</think> The answer is 72."
+    assert arithmetic_check(good) == (2, 0)
+    bad = "<think>She sold <<48/2=25>>25 clips. Then 25 + 3 = 30.</think> The answer is 30."
+    assert arithmetic_check(bad) == (2, 2)
+    assert arithmetic_check("<think>Let x = 5 apples.</think> 5") == (0, 0)
+    assert arithmetic_check("<think>a</think> 3 + 4 = 9 after think") == (0, 0)
+
+
+if __name__ == "__main__":
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
+    for name, fn in tests:
+        fn()
+        print("ĐẠT ", name)
+    print(f"\nTất cả {len(tests)} kiểm thử đều đạt.")
