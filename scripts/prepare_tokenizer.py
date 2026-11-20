@@ -6,7 +6,7 @@ Cách chạy (cần Internet, không cần GPU, khoảng 5 phút trên Kaggle):
 
 Kho huấn luyện tokenizer:
   - Open-R1 (tập default): lấy 1 bài trong mỗi `--openr1-every` bài, rải đều cả tập.
-  - GSM8K train: lặp lại `--gsm8k-repeat` lần. GSM8K nhỏ hơn Open-R1 hàng trăm lần,
+  - GSM8K train (trừ 500 bài dev): lặp lại `--gsm8k-repeat` lần. GSM8K nhỏ hơn Open-R1 hàng trăm lần,
     lặp lại để từ vựng đời thường của GSM8K không bị từ vựng LaTeX lấn át.
 Đo trên dữ liệu KHÔNG dùng để huấn luyện: các bài Open-R1 để riêng và GSM8K test.
 Truyền nhiều giá trị cho --gsm8k-repeat để so sánh; mỗi giá trị lưu một file riêng.
@@ -21,7 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from llm.data import gsm8k_text, openr1_text, pick_generation
+from llm.data import gsm8k_dev_indices, gsm8k_text, openr1_text, pick_generation
 from llm.tokenizer import Tokenizer
 
 OPENR1_ID, OPENR1_CONFIG, GSM8K_ID = "open-r1/OpenR1-Math-220k", "default", "openai/gsm8k"
@@ -77,7 +77,8 @@ def main():
     stream = load_dataset(OPENR1_ID, OPENR1_CONFIG, split="train", streaming=True)
     openr1_train, openr1_held = split_openr1(stream, args.openr1_every)
     gsm = load_dataset(GSM8K_ID, "main")
-    gsm_train = [gsm8k_text(r) for r in gsm["train"]]
+    dev = gsm8k_dev_indices(len(gsm["train"]))       # tập dev không dùng cho bất kỳ bước huấn luyện nào
+    gsm_train = [gsm8k_text(r) for i, r in enumerate(gsm["train"]) if i not in dev]
     gsm_test = [gsm8k_text(r) for r in gsm["test"]]
     print(f"Open-R1: {len(openr1_train):,} bài huấn luyện "
           f"({sum(map(len, openr1_train)) / 1e6:.1f} triệu ký tự), {len(openr1_held):,} bài để đo")

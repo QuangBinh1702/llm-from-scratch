@@ -45,3 +45,15 @@ def openr1_text(row, generation):
 def gsm8k_text(row):
     """Một văn bản GSM8K thô: câu hỏi, xuống dòng, lời giải kèm đáp án."""
     return row["question"].strip() + "\n" + row["answer"].strip()
+
+
+def gsm8k_dev_indices(n_rows, n_dev=500, seed=0):
+    """Chỉ số các bài GSM8K train dùng làm tập dev (chọn ngẫu nhiên cố định theo seed).
+
+    Tập dev dùng để chọn checkpoint và nhiệt độ lấy mẫu, nên bị loại khỏi
+    huấn luyện nền và SFT; tập test chỉ được chạy một lần ở cuối.
+    """
+    import random
+    idx = list(range(n_rows))
+    random.Random(seed).shuffle(idx)
+    return set(idx[:n_dev])
