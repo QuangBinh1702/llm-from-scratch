@@ -38,6 +38,11 @@ for MODE in calc plain; do
   python scripts/analyze_eval.py "$R/test_$MODE.jsonl" --out "results/${NAME}_test_$MODE" > /dev/null
 done
 
+log "tham chiếu không qua chọn lọc: checkpoint cuối (epoch 20), test có máy tính"
+python scripts/evaluate.py --ckpt "$R/sft/ckpt_last.pt" --split test --n-samples 20 --temperature "$T_BEST" \
+  --calculator --questions-per-batch $QPB --out "$R/test_last_calc.jsonl" > "$R/test_last_calc.log" 2>&1
+python scripts/analyze_eval.py "$R/test_last_calc.jsonl" --out "results/${NAME}_test_last_calc" > /dev/null
+
 if [ "$EXTRA" = "1" ]; then
   log "đối chứng 1: mô hình nền chưa SFT, greedy"
   python scripts/evaluate.py --ckpt "$BASE" --prompt-format base --split test --n-samples 0 \

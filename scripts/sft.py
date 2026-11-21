@@ -2,9 +2,13 @@
 
 Mỗi mẫu: "Question: ...\nAnswer: <think>lời giải từng bước</think> The answer is N.<eos>"
 Loss chỉ tính trên phần câu trả lời. 500 bài dev (llm.data.gsm8k_dev_indices) không dùng
-để huấn luyện. Checkpoint tốt nhất được chọn theo NLL của lời giải chuẩn trên cả 500 bài dev
-(--select nll, mặc định): khi mô hình chỉ giải đúng vài bài, độ chính xác dev quá nhiễu để chọn.
-Độ chính xác greedy trên --dev-size bài dev vẫn được ghi log để theo dõi.
+để huấn luyện. Cứ --eval-every-epochs epoch, đo NLL của lời giải chuẩn trên 500 bài dev và độ
+chính xác greedy (có máy tính) trên --dev-size bài dev, rồi chọn checkpoint theo --select:
+  acc_smooth (mặc định): độ chính xác dev trung bình trượt 3 lần đo liền kề, lấy lần sớm nhất nếu
+              bằng nhau (bớt nhiễu khi chọn 1 trong 10 checkpoint chỉ dựa vào vài chục bài đúng)
+  acc       : độ chính xác dev cao nhất
+  nll       : NLL dev thấp nhất. Đây là tiêu chí ban đầu của đồ án; thực nghiệm cho thấy NLL dev
+              tăng lại từ epoch 2-6 trong khi độ chính xác vẫn tăng đến epoch 16-20, nên bỏ.
 --no-cot: thí nghiệm đối chứng, câu trả lời chỉ có "The answer is N." (không có chuỗi tư duy).
 
 Ví dụ (Kaggle, GPU T4):
@@ -80,6 +84,12 @@ def evaluate_greedy(model, tok, rows, max_new_tokens, autocast, batch=64, calcul
     return correct / max(len(rows), 1), samples
 
 
+def smoothed(values, window=3):
+    """Trung bình trượt cửa sổ `window` đặt giữa; ở hai đầu chỉ lấy các giá trị có sẵn."""
+    h = window // 2
+    return [sum(values[max(0, i - h):i + h + 1]) / len(values[max(0, i - h):i + h + 1]) for i in range(len(values))]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True, help="checkpoint mô hình nền")
@@ -94,8 +104,10 @@ def main():
     ap.add_argument("--dropout", type=float, default=0.1)
     ap.add_argument("--grad-clip", type=float, default=1.0)
     ap.add_argument("--eval-every-epochs", type=float, default=2.0)
-    ap.add_argument("--dev-size", type=int, default=200, help="số bài dev đo độ chính xác greedy")
-    ap.add_argument("--select", choices=["nll", "acc"], default="nll", help="tiêu chí chọn checkpoint")
+    ap.add_argument("--dev-size", type=int, default=500, help="số bài dev đo độ chính xác greedy")
+    ap.add_argument("--select", choices=["acc_smooth", "acc", "nll"], default="acc_smooth",
+                    help="tiêu chí chọn checkpoint")
+    ap.add_argument("--no-dev-calculator", action="store_true", help="đo độ chính xác dev không dùng máy tính")
     ap.add_argument("--no-cot", action="store_true", help="đối chứng: bỏ chuỗi tư duy khỏi câu trả lời")
     ap.add_argument("--max-new-tokens", type=int, default=None, help="mặc định: phân vị 99 độ dài câu trả lời + 32")
     ap.add_argument("--precision", choices=["fp16", "fp32"], default="fp16")
@@ -149,10 +161,12 @@ def main():
 
     pad = tok.token_id("<pad>")
     step, best_score, best_acc, t0 = 0, -math.inf, 0.0, time.time()
+    history = []
 
     def dev_eval():
         nll = sum(response_nll(model, tok, dev_all, autocast, cot)) / len(dev_all)
-        acc, samples = evaluate_greedy(model, tok, dev_rows, max_new, autocast, cot=cot)
+        acc, samples = evaluate_greedy(model, tok, dev_rows, max_new, autocast, cot=cot,
+                                       calculator=not args.no_dev_calculator)
         return nll, acc, samples
 
     nll, acc, samples = dev_eval()
@@ -195,12 +209,18 @@ def main():
                 if writer:
                     writer.add_scalar("sft/dev_nll", nll, step)
                     writer.add_scalar("sft/dev_acc", acc, step)
-                score = -nll if args.select == "nll" else acc
-                if score > best_score:
-                    best_score, best_acc = score, acc
-                    save_checkpoint(os.path.join(args.out, "ckpt_best.pt"), model, step=step, epoch=epoch + 1,
+                history.append({"step": step, "epoch": epoch + 1, "dev_nll": nll, "dev_acc": acc})
+                if args.select == "acc_smooth":
+                    # giữ mọi checkpoint đã đo, chọn ở cuối khi có đủ lần đo hai bên
+                    save_checkpoint(os.path.join(args.out, f"ckpt_step{step}.pt"), model, step=step, epoch=epoch + 1,
                                     dev_acc=acc, dev_nll=nll, max_new_tokens=max_new, cot=cot)
-                    print(f"   -> lưu ckpt_best (theo {args.select})", flush=True)
+                else:
+                    score = -nll if args.select == "nll" else acc
+                    if score > best_score:
+                        best_score, best_acc = score, acc
+                        save_checkpoint(os.path.join(args.out, "ckpt_best.pt"), model, step=step, epoch=epoch + 1,
+                                        dev_acc=acc, dev_nll=nll, max_new_tokens=max_new, cot=cot)
+                        print(f"   -> lưu ckpt_best (theo {args.select})", flush=True)
             if time.time() - t0 > args.time_limit_hours * 3600:
                 done = True
                 break
@@ -209,6 +229,20 @@ def main():
             break
     save_checkpoint(os.path.join(args.out, "ckpt_last.pt"), model, step=step, max_new_tokens=max_new, cot=cot)
     log_f.close()
+    if args.select == "acc_smooth" and history:
+        sm = smoothed([h["dev_acc"] for h in history])
+        i = max(range(len(history)), key=lambda j: (sm[j], -j))       # lần đo sớm nhất nếu bằng nhau
+        chosen = history[i]
+        os.replace(os.path.join(args.out, f"ckpt_step{chosen['step']}.pt"), os.path.join(args.out, "ckpt_best.pt"))
+        for h in history:
+            path = os.path.join(args.out, f"ckpt_step{h['step']}.pt")
+            if os.path.exists(path):
+                os.remove(path)
+        best_acc, best_score = chosen["dev_acc"], sm[i]
+        with open(os.path.join(args.out, "selection.json"), "w") as f:
+            json.dump({"rule": "acc_smooth", "chosen": chosen, "smoothed_acc": sm, "history": history}, f, indent=1)
+        print(f"Chọn checkpoint epoch {chosen['epoch']} (bước {chosen['step']}): độ chính xác dev trung bình trượt "
+              f"{sm[i]:.3f}, tại chỗ {chosen['dev_acc']:.3f}", flush=True)
     print(f"Xong. ckpt_best: tiêu chí {args.select} = {abs(best_score):.4f}, dev acc {best_acc:.3f}", flush=True)
 
 
