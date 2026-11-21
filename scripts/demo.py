@@ -3,8 +3,9 @@
 Chiến lược: greedy, Majority Voting (K mẫu) hoặc Best-of-N có kiểm tra phép tính;
 có thể bật máy tính để điền kết quả các phép tính <<...>>.
 
-  python scripts/demo.py --ckpt runs/sft/ckpt_best.pt                 # giao diện dòng lệnh
-  python scripts/demo.py --ckpt runs/sft/ckpt_best.pt --gradio        # giao diện web Gradio
+  python scripts/demo.py                    # giao diện dòng lệnh, mặc định checkpoints/m30_ckpt_best.pt
+  python scripts/demo.py --gradio           # giao diện web Gradio (http://127.0.0.1:7860)
+  python scripts/demo.py --ckpt runs/sft/ckpt_best.pt --gradio   # checkpoint tự huấn luyện
 """
 import argparse
 import contextlib
@@ -84,10 +85,10 @@ def run_gradio(solver, args):
                        value="Natalia sold clips to 48 of her friends in April, and then she sold half as many "
                              "clips in May. How many clips did Natalia sell altogether in April and May?")
         with gr.Row():
-            strategy = gr.Radio(STRATEGIES, value="Greedy", label="Chiến lược")
-            k = gr.Slider(1, 32, value=8, step=1, label="Số mẫu K")
-            temp = gr.Slider(0.1, 1.5, value=0.7, step=0.1, label="Nhiệt độ")
-            calc = gr.Checkbox(value=True, label="Dùng máy tính cho <<...>>")
+            strategy = gr.Radio(STRATEGIES, value=args.strategy, label="Chiến lược")
+            k = gr.Slider(1, 32, value=args.k, step=1, label="Số mẫu K")
+            temp = gr.Slider(0.1, 1.5, value=args.temperature, step=0.1, label="Nhiệt độ")
+            calc = gr.Checkbox(value=not args.no_calculator, label="Dùng máy tính cho <<...>>")
         btn = gr.Button("Giải")
         ans = gr.Textbox(label="Đáp án")
         detail = gr.Textbox(label="Chuỗi suy luận", lines=12)
@@ -97,15 +98,21 @@ def run_gradio(solver, args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ckpt", required=True)
+    ap.add_argument("--ckpt", default="checkpoints/m30_ckpt_best.pt")
     ap.add_argument("--tokenizer", default="tokenizer.json")
     ap.add_argument("--gradio", action="store_true")
     ap.add_argument("--share", action="store_true", help="tạo đường dẫn Gradio công khai (khi chạy trên Kaggle/Colab)")
     ap.add_argument("--strategy", choices=STRATEGIES, default="Greedy")
     ap.add_argument("--k", type=int, default=8)
-    ap.add_argument("--temperature", type=float, default=0.7)
+    ap.add_argument("--temperature", type=float, default=0.5,
+                    help="mặc định 0.5 = nhiệt độ chọn trên tập dev cho mô hình 30M")
     ap.add_argument("--no-calculator", action="store_true")
     args = ap.parse_args()
+    for path in (args.ckpt, args.tokenizer):
+        if not os.path.exists(path):
+            raise SystemExit(f"Không tìm thấy {path}. Xem mục 'Demo' trong README để tải checkpoint 30M "
+                             "(Kaggle notebook llm-w3-sft-eval, tab Output: repo/runs/m30/sft/ckpt_best.pt) "
+                             "và đặt vào checkpoints/m30_ckpt_best.pt.")
     solver = Solver(args.ckpt, args.tokenizer)
     (run_gradio if args.gradio else run_terminal)(solver, args)
 

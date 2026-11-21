@@ -6,3 +6,5 @@ datasets>=2.14
 # Ghi log và vẽ biểu đồ.
 tensorboard>=2.12
 matplotlib>=3.7
+# Giao diện web cho demo (tùy chọn; chế độ dòng lệnh không cần).
+gradio>=4.0

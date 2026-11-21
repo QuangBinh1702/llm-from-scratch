@@ -62,12 +62,32 @@ profiling KV cache → SFT → chọn nhiệt độ trên dev → đánh giá GS
 phân tích → hai đối chứng (mô hình nền, SFT không CoT) → kiểm tra rò rỉ dữ liệu. Cần Internet để
 tải `openai/gsm8k` và `open-r1/OpenR1-Math-220k` từ Hugging Face (chỉ đọc dữ liệu).
 
-Demo (cần checkpoint SFT, lấy từ output notebook Kaggle `llm-w3-sft-eval` hoặc tự chạy):
+### Demo
+
+Demo dùng mô hình cuối cùng: mô hình 30M sau SFT, chính là checkpoint dùng cho mọi kết quả
+GSM8K trong báo cáo. `tokenizer.json` đã có sẵn trong repo. Checkpoint nặng 119,6 MB, vượt giới
+hạn 100 MB/file của GitHub nên không đưa vào git:
+
+| File | Lấy ở đâu | Đặt vào | Kích thước | MD5 |
+| --- | --- | --- | --- | --- |
+| Checkpoint 30M | Kaggle `llm-w3-sft-eval` → Output → `repo/runs/m30/sft/ckpt_best.pt` | `checkpoints/m30_ckpt_best.pt` | 119 602 261 B | `7fe1a4c245139078360dc62ad21f57cb` |
+| Tokenizer | có sẵn (cũng là `repo/tokenizer.json` trong output trên) | `tokenizer.json` | 98 954 B | `bb06e76c9a447f1887094489ca55059c` |
 
 ```bash
-python scripts/demo.py --ckpt runs/sft/ckpt_best.pt                       # dòng lệnh
-python scripts/demo.py --ckpt runs/sft/ckpt_best.pt --gradio [--share]    # web Gradio
+pip install -r requirements.txt
+python scripts/demo.py                    # dòng lệnh: nhập câu hỏi tiếng Anh, dòng trống để thoát
+python scripts/demo.py --gradio           # web Gradio tại http://127.0.0.1:7860 (thêm --share để có link công khai)
+python scripts/demo.py --strategy "Majority Voting" --k 8   # đổi chiến lược ở dòng lệnh
 ```
+
+Mặc định: nhiệt độ 0,5 (chọn trên dev cho mô hình 30M), K = 8, bật máy tính cho `<<...>>`.
+Chạy được trên CPU, không cần GPU. Đã kiểm tra trên CPU 2 nhân: tải mô hình vài giây, mỗi câu
+greedy mất 0,7–2,8 giây, Majority Voting với K = 8 mất khoảng 2,5 giây. Với 12 bài GSM8K test có
+lời giải greedy được lưu trong `results/error_examples_m30_calc.md`, demo trên CPU (fp32) cho kết
+quả trùng từng ký tự ở 11 bài. Bài còn lại tách ra sau 385 ký tự vì sai khác số học nhỏ giữa fp32
+(CPU) và fp16 (GPU T4 trên Kaggle).
+
+![Demo Gradio](results/demo_gradio.png)
 
 Xem log huấn luyện: `tensorboard --logdir results/tb`.
 
