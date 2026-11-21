@@ -1,0 +1,62 @@
+{
+  "criterion": "pass1_sampled",
+  "chosen": 0.3,
+  "runs": [
+    {
+      "file": "runs/m14/dev_t0.3.jsonl",
+      "temperature": 0.3,
+      "n_questions": 500,
+      "n_samples": 10,
+      "pass1_sampled": 0.0668,
+      "pass1_ci95": [
+        0.0528,
+        0.0826
+      ],
+      "majority_at_n": 0.082,
+      "share_truncated": 0.0088,
+      "share_no_answer": 0.0086
+    },
+    {
+      "file": "runs/m14/dev_t0.5.jsonl",
+      "temperature": 0.5,
+      "n_questions": 500,
+      "n_samples": 10,
+      "pass1_sampled": 0.0604,
+      "pass1_ci95": [
+        0.0476,
+        0.075
+      ],
+      "majority_at_n": 0.094,
+      "share_truncated": 0.0062,
+      "share_no_answer": 0.0058
+    },
+    {
+      "file": "runs/m14/dev_t0.7.jsonl",
+      "temperature": 0.7,
+      "n_questions": 500,
+      "n_samples": 10,
+      "pass1_sampled": 0.0558,
+      "pass1_ci95": [
+        0.045,
+        0.06760000000000001
+      ],
+      "majority_at_n": 0.094,
+      "share_truncated": 0.0066,
+      "share_no_answer": 0.0064
+    },
+    {
+      "file": "runs/m14/dev_t1.0.jsonl",
+      "temperature": 1.0,
+      "n_questions": 500,
+      "n_samples": 10,
+      "pass1_sampled": 0.043000000000000003,
+      "pass1_ci95": [
+        0.0352,
+        0.0518
+      ],
+      "majority_at_n": 0.07,
+      "share_truncated": 0.0072,
+      "share_no_answer": 0.007
+    }
+  ]
+}
