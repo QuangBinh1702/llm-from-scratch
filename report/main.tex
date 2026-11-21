@@ -16,12 +16,14 @@
 \usepackage[hidelinks]{hyperref}
 \usepackage{microtype}
 \usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
 \setlist{nosep,leftmargin=*}
 \newcommand{\TBD}{\textcolor{red}{[chờ kết quả]}}
 \newcommand{\code}[1]{\texttt{\small #1}}
 
 \title{\Large\bfseries Xây dựng, tối ưu và căn chỉnh mô hình ngôn ngữ lớn từ số 0:\\
-mô hình 14 triệu tham số giải toán đố GSM8K bằng chuỗi tư duy\\ và tính toán lúc suy luận}
+mô hình 14--30 triệu tham số giải toán đố GSM8K bằng chuỗi tư duy\\ và tính toán lúc suy luận}
 \author{Nguyễn Quang Bình\\ \small Trường Đại học Bách khoa – Đại học Đà Nẵng}
 \date{}
 
@@ -35,7 +37,12 @@ KV cache và vòng lặp sinh văn bản theo lô. Mô hình được huấn luy
 trên lời giải Open-R1 và GSM8K train, sau đó tinh chỉnh có giám sát (SFT) với chuỗi tư duy
 dạng \code{<think>...</think>}. Trên tập GSM8K test (1.319 bài) chúng tôi so sánh giải mã
 tham lam, Majority Voting và Best-of-N, báo cáo Pass@1, Pass@$k$ cùng khoảng tin cậy
-bootstrap, và phân tích quan hệ giữa độ dài chuỗi suy luận và độ chính xác. \TBD
+bootstrap, và phân tích quan hệ giữa độ dài chuỗi suy luận và độ chính xác. Mô hình 30 triệu
+tham số đạt 8,2\% (108/1.319) với giải mã tham lam và bộ tính toán, 10,5\% với Majority Voting trên
+20 mẫu (McNemar $p<0{,}001$), Pass@20 là 32\%; mô hình nền chưa SFT chỉ đạt 1,3\% và SFT không có
+chuỗi tư duy đạt 3,1\%, ngang mức đoán một hằng số. Lời giải đúng ngắn hơn lời giải sai của cùng
+một bài. Chúng tôi cũng ghi nhận rằng chọn checkpoint theo NLL trên dev cho kết quả kém hơn nhiều so
+với chọn theo độ chính xác dev.
 \end{abstract}
 
 \section{Giới thiệu}
@@ -50,11 +57,12 @@ còn mang lại gì?
 Đóng góp của đồ án gồm:
 \begin{enumerate}
 \item Cài đặt từ đầu tokenizer BPE, mô hình Transformer, KV cache và sinh văn bản theo lô
-  có đệm trái, kèm 40 kiểm thử đơn vị; không dùng trọng số hay tokenizer có sẵn.
+  có đệm trái, kèm 46 kiểm thử đơn vị; không dùng trọng số hay tokenizer có sẵn.
 \item Đo hiệu năng KV cache trên T4 theo độ dài ngữ cảnh $L\in\{128,512,1024,2048\}$.
 \item Quy trình pretrain $\rightarrow$ SFT chuỗi tư duy, chọn checkpoint bằng một tập dev
   500 bài tách từ GSM8K train, tập test chỉ chạy một lần.
-\item Đánh giá Majority Voting, Best-of-N và phân tích độ dài suy luận, có khoảng tin cậy.
+\item Đánh giá Majority Voting, Best-of-N và phân tích độ dài suy luận, có khoảng tin cậy, mức
+  may rủi và hai đối chứng (mô hình nền, SFT không chuỗi tư duy); kiểm tra rò rỉ dữ liệu test.
 \end{enumerate}
 
 \section{Công trình liên quan}
@@ -77,6 +85,29 @@ chọn đáp án xuất hiện nhiều nhất trong các mẫu. Pass@$k$ đượ
 thẻ \code{<think>} do DeepSeek-R1 sinh ra.
 
 \section{Phương pháp}
+Hình~\ref{fig:pipe} tóm tắt quy trình; mọi khối đều do đồ án tự cài đặt.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=3mm and 3mm, every node/.style={font=\scriptsize, align=center},
+  box/.style={draw, rounded corners, minimum width=17mm, minimum height=7mm, fill=gray!8},
+  data/.style={draw, minimum width=17mm, minimum height=7mm, fill=blue!6}, >={Stealth[length=1.6mm]}]
+\node[data] (d1) {Open-R1\\(93.595 bài)};
+\node[data, right=of d1] (d2) {GSM8K train\\(trừ 500 dev)};
+\node[box, below=of d1] (tok) {Tokenizer BPE\\8.192 token};
+\node[box, below=of d2] (pre) {Pretrain\\420 tr.\ token};
+\node[box, below=of pre] (sft) {SFT \code{<think>}\\chọn ckpt trên dev};
+\node[box, left=of sft] (inf) {Suy luận: greedy,\\$N$ mẫu, máy tính};
+\node[box, below=of inf] (sel) {Majority Voting\\Best-of-N};
+\node[data, right=of sel] (ev) {GSM8K test\\1.319 bài};
+\draw[->] (d1) -- (tok); \draw[->] (d1) -- (pre); \draw[->] (d2) -- (pre);
+\draw[->] (tok) -- (pre); \draw[->] (pre) -- (sft); \draw[->] (d2.east) -- ++(2mm,0) |- (sft.east);
+\draw[->] (sft) -- (inf); \draw[->] (inf) -- (sel); \draw[->] (sel) -- (ev);
+\end{tikzpicture}
+\caption{Quy trình của đồ án. Mô hình được khởi tạo ngẫu nhiên; không dùng trọng số có sẵn.}
+\label{fig:pipe}
+\end{figure}
+
 \subsection{Tokenizer}
 Tokenizer BPE mức byte, từ vựng 8.192: 256 byte, 5 token đặc biệt (\code{<pad>}, \code{<bos>},
 \code{<eos>}, \code{<think>}, \code{</think>}) và 7.931 phép ghép. Trước khi ghép, văn bản được
@@ -120,12 +151,19 @@ mỗi mô hình 420 triệu token (khoảng 30 và 14 token mỗi tham số).
 Mỗi mẫu GSM8K train có dạng \code{Question: \{q\}\textbackslash nAnswer: } và câu trả lời
 \code{<think>\{lời giải\}</think> The answer is \{đáp án\}.<eos>}. Lời giải giữ nguyên chú thích
 phép tính \code{<<a*b=c>>} của GSM8K. Mất mát chỉ tính trên phần trả lời. SFT chạy tối đa 20 epoch,
-batch 32, learning rate $3\cdot10^{-4}$, dropout 0,1; cứ 2 epoch đo độ chính xác giải mã tham lam
-trên 200 bài dev và giữ checkpoint tốt nhất.
+batch 32, learning rate $3\cdot10^{-4}$ giảm cosine, dropout 0,1. Cứ 2 epoch đo NLL của lời giải
+chuẩn và độ chính xác tham lam (có bộ tính toán) trên 500 bài dev; checkpoint được chọn theo độ
+chính xác dev lấy trung bình trượt 3 lần đo liền kề để bớt nhiễu (Mục~\ref{sec:sft} giải thích vì
+sao không chọn theo NLL). Đối chứng \emph{không chuỗi tư duy} dùng cùng cấu hình nhưng câu trả lời
+chỉ là \code{The answer is \{đáp án\}.}
 
 \subsection{Suy luận và đánh giá}
-\textbf{Trích đáp án.} Lấy số sau ``The answer is'' trong phần sau \code{</think>}; nếu không có
-thì lấy số cuối cùng. Câu trả lời bị cắt do hết độ dài được tính là sai.
+\textbf{Trích đáp án.} Biểu thức chính quy lấy số ngay sau ``The answer is'' trong phần sau
+\code{</think>}, bỏ dấu phẩy và ký hiệu \$, so sánh dạng chuẩn hóa với số sau \code{\#\#\#\#} của lời
+giải chuẩn. Số liệu chính dùng cách trích nghiêm này; cách dễ dãi (lấy số cuối cùng) cho kết quả
+giống hệt ở mọi cấu hình SFT. Câu trả lời bị cắt do hết độ dài (p99 độ dài huấn luyện + 32 = 354
+token) được tính là sai. Mô hình nền được hỏi theo đúng định dạng nó thấy khi huấn luyện nền
+(câu hỏi rồi xuống dòng) và chấm bằng số sau \code{\#\#\#\#}, không có thì số cuối cùng.
 
 \textbf{Bộ tính toán.} Khi văn bản sinh ra kết thúc bằng \code{<<biểu thức=}, kết quả được tính
 bằng một bộ phân tích cú pháp đệ quy trên số hữu tỉ (không dùng \code{eval}) và ép vào chuỗi
@@ -137,8 +175,18 @@ nhóm có tổng log-xác suất trung bình lớn hơn; (ii) \emph{Best-of-N th
 log-xác suất trung bình mỗi token cao nhất; (iii) \emph{Best-of-N theo bộ kiểm tra}: chấm mẫu theo
 thứ tự (có đáp án và kết thúc đúng, ít phép tính sai nhất, log-xác suất), trong đó phép tính sai
 được phát hiện bằng cách tính lại các chú thích \code{<<...>>}. Kết quả với $K<N$ là trung bình
-trên 200 tập con ngẫu nhiên. Pass@$k=\mathbb{E}\left[1-\binom{n-c}{k}/\binom{n}{k}\right]$.
-Khoảng tin cậy 95\% tính bằng bootstrap theo câu hỏi~\citep{efron1994bootstrap}.
+trên 200 tập con ngẫu nhiên. Pass@$k=\mathbb{E}\left[1-\binom{n-c}{k}/\binom{n}{k}\right]$ với
+$n=20$~\citep{chen2021codex}; theo đúng định nghĩa này, \emph{Pass@1} là độ chính xác trung bình của
+một mẫu ở nhiệt độ $T$, còn độ chính xác giải mã tham lam được báo riêng. Nhiệt độ
+$T\in\{0{,}3;0{,}5;0{,}7;1{,}0\}$ được chọn theo Pass@1 trên 500 bài dev với 10 mẫu mỗi bài.
+
+\textbf{Thống kê.} Tỷ lệ đúng/sai trên 1.319 bài dùng khoảng tin cậy Wilson~\citep{wilson1927};
+so sánh một phương pháp với greedy trên cùng các bài dùng kiểm định McNemar chính xác~\citep{mcnemar1947};
+các chỉ số trung bình dùng bootstrap theo câu hỏi~\citep{efron1994bootstrap}. Mức may rủi được ước
+lượng bằng cách ghép đáp án của mô hình với đáp án chuẩn của một câu hỏi khác (200 hoán vị), và bằng
+đáp án hằng tốt nhất trên test (``5'', 3,0\%). Rò rỉ dữ liệu được kiểm tra theo cách của
+GPT-3~\citep{brown2020gpt3}: không câu hỏi test nào có chung một dãy 13 từ với 93.595 đề bài Open-R1
+dùng để huấn luyện.
 
 \section{Thực nghiệm}
 \subsection{Hiệu năng KV cache}
@@ -149,6 +197,20 @@ token tăng theo $L$ (8,5 $\rightarrow$ 37,6 ms); có cache, thời gian này g�
 tăng 4,7 lần. Bộ nhớ cache đo được (18,55 MiB ở $L=2048$) khớp công thức lý thuyết. Đỉnh bộ nhớ
 tăng thêm như nhau khi bật và tắt cache vì bị chi phối bởi bước xử lý ngữ cảnh ban đầu, nơi ma
 trận chú ý $L\times L$ có kích thước $h\cdot L^2$.
+
+Với batch 16 (Hình~\ref{fig:kv}), lợi ích của cache lớn hơn nhiều vì bước sinh không còn bị chi phối
+bởi chi phí khởi chạy kernel: ở $L=2048$ thời gian mỗi token là 7,7 ms có cache so với 714 ms không
+cache (989 so với 22,5 token/s, gấp 44 lần), và ở $L=512$ đã gấp 7 lần (1.847 so với 256 token/s).
+Bộ nhớ cache là 297 MiB, nhỏ so với 4,2 GB đỉnh của bước xử lý ngữ cảnh ban đầu, nơi ma trận chú ý
+$B\cdot h\cdot L^2$ được tạo ra một lần; đây là chỗ mà một cài đặt chú ý theo khối như FlashAttention
+sẽ cải thiện, nằm ngoài phạm vi đồ án.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{../results/profiling_t4_batch16.png}
+\caption{KV cache trên T4, batch 16, 64 token mới, mô hình 13,8 triệu tham số.}
+\label{fig:kv}
+\end{figure*}
 
 \begin{table}[t]
 \centering\small
@@ -170,25 +232,217 @@ $L$ & đầu (ms) & ms/tok & tok/s & ms/tok & tok/s\\
 \end{table}
 
 \subsection{Huấn luyện nền}
-\TBD
+Hai mô hình được huấn luyện song song trên hai GPU T4 của cùng một notebook Kaggle, mỗi mô hình
+12.818 bước $\times$ 32.768 token = 420 triệu token (0,72 lượt qua dữ liệu). Bảng~\ref{tab:pre}
+tóm tắt kết quả; Hình~\ref{fig:pre} là đường cong loss. Loss kiểm định được ước lượng trên 40 lô
+ngẫu nhiên (655 nghìn token) nên dao động khoảng $\pm0{,}02$ giữa các lần đo; khác biệt giữa hai
+mô hình (khoảng 0,09 nat/token) lớn hơn nhiều so với độ dao động này. Mẫu sinh tham lam ở cuối
+huấn luyện đã có đúng dạng lời giải GSM8K (chú thích \code{<<3+5=8>>8}, dòng \code{\#\#\#\#})
+nhưng lập luận còn lặp và sai.
 
-\subsection{SFT}
-\TBD
+\begin{table}[t]
+\centering\small
+\caption{Huấn luyện nền trên T4 (fp16, 420 triệu token mỗi mô hình).}
+\label{tab:pre}
+\begin{tabular}{lrr}
+\toprule
+& 14M & 30M\\
+\midrule
+Tham số & 13,77 tr & 29,89 tr\\
+Token/tham số & 30,5 & 14,1\\
+Batch $\times$ tích lũy & $16\times2$ & $8\times4$\\
+Tốc độ (token/s) & 35.500 & 20.000\\
+Thời gian & 3,6 giờ & 6,0 giờ\\
+VRAM đỉnh & 7,4 GB & 6,2 GB\\
+Loss kiểm định tốt nhất & 1,090 & 0,986\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../results/pretrain_curves.png}
+\caption{Loss huấn luyện nền (trái) và lịch learning rate (phải) của hai mô hình.}
+\label{fig:pre}
+\end{figure}
+
+\subsection{SFT và chọn checkpoint}
+\label{sec:sft}
+Hình~\ref{fig:sft} cho thấy một hiện tượng quan trọng: NLL của lời giải chuẩn trên dev đạt thấp nhất
+ở epoch 2--6 rồi tăng đều, trong khi độ chính xác tham lam trên dev vẫn tăng đến epoch 16--20. Qua 10
+checkpoint, tương quan hạng Spearman giữa NLL và độ chính xác là $+0{,}59$ (14M) và $+0{,}79$ (30M,
+$p=0{,}007$): NLL tăng \emph{cùng chiều} với độ chính xác, tức mô hình ngày càng tự tin quá mức ở các
+token sai nhưng vẫn giải đúng nhiều hơn. \citet{cobbe2021gsm8k} mô tả hiện tượng tương tự khi tinh
+chỉnh trên GSM8K: loss test tăng sau epoch đầu nhưng tỷ lệ giải đúng vẫn tăng.
+
+Giao thức ban đầu của đồ án chọn checkpoint theo NLL dev, vì lo rằng độ chính xác dev (chỉ vài chục
+bài đúng) quá nhiễu. Lần chạy đó chọn epoch 6 (14M) và epoch 2 (30M) và cho kết quả test thấp (30M:
+3,0\% tham lam, 29\% lời giải bị cắt do lặp). Sau khi thấy các đường cong dev trên, chúng tôi đổi
+tiêu chí sang độ chính xác dev trung bình trượt và chạy lại toàn bộ; vì kết quả test của lần đầu đã
+được xem trước khi đổi, cả hai lần đều được báo cáo (thư mục \code{results/v1\_nll\_selection}). Tiêu
+chí mới chọn epoch 16 cho 14M và epoch 20 (checkpoint cuối) cho 30M. Để có một tham chiếu không qua
+chọn lọc, checkpoint cuối của 14M cũng được đánh giá: nó đạt 5,5\% so với 4,2\% của checkpoint được
+chọn, dù trên dev thứ tự ngược lại (6,2\% so với 7,4\%) -- khác biệt cỡ 1 điểm nằm trong nhiễu.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{../results/sft_curves.png}
+\caption{SFT: loss huấn luyện (trái), NLL lời giải chuẩn trên 500 bài dev (giữa) và độ chính xác
+tham lam có bộ tính toán trên 500 bài dev (phải). NLL thấp nhất rất sớm trong khi độ chính xác còn
+tăng; mô hình không chuỗi tư duy học thuộc nhanh (NLL dev tăng từ 0,61 lên 2,10).}
+\label{fig:sft}
+\end{figure*}
 
 \subsection{Kết quả trên GSM8K test}
-\TBD
+Bảng~\ref{tab:main} là kết quả chính (lần chạy 2). Mọi cấu hình SFT có chuỗi tư duy đều vượt rõ mức
+may rủi (0,7--0,9\%) và đáp án hằng tốt nhất (3,0\%). Mô hình 30M tốt hơn 14M gần gấp đôi
+(8,2\% so với 4,2\%, khoảng tin cậy Wilson không chồng nhau). Mô hình nền chưa SFT chỉ đạt 1,3\% và
+53\% câu trả lời của nó bị cắt; SFT không chuỗi tư duy đạt 3,1\%, ngang đáp án hằng, và
+Majority Voting gần như không giúp nó (3,3\%, $p=0{,}76$).
+
+\begin{table*}[t]
+\centering\small
+\caption{GSM8K test (1.319 bài, lần chạy 2), độ chính xác (\%). Pass@1 là độ chính xác trung bình
+một mẫu ở nhiệt độ $T$; các cột @20 dùng cả 20 mẫu; BoN = Best-of-N, lp = theo log-prob. ``Máy tính'': bộ tính toán điền kết quả
+\code{<<...>>}. Khoảng tin cậy 95\% Wilson cho cột greedy.}
+\label{tab:main}
+\setlength{\tabcolsep}{3.5pt}\footnotesize
+\begin{tabular}{lcccccccc}
+\toprule
+Cấu hình & $T$ & Greedy & Pass@1 & Maj@20 & BoN@20 lp & BoN@20 kiểm tra & Pass@5 & Pass@20\\
+\midrule
+30M + máy tính & 0,5 & \textbf{8,19} [6,8; 9,8] & 7,80 & \textbf{10,54} & 9,17 & 9,33 & 18,17 & 32,22\\
+30M & 0,5 & 7,43 [6,1; 9,0] & 7,20 & 9,48 & 8,26 & 9,02 & 17,53 & 33,06\\
+14M + máy tính & 0,3 & 4,25 [3,3; 5,5] & 5,32 & 6,14 & 6,90 & 6,82 & 14,08 & 28,13\\
+14M & 0,3 & 4,32 [3,4; 5,6] & 4,88 & 5,69 & 6,29 & 6,98 & 13,58 & 27,60\\
+14M, ckpt cuối + máy tính & 0,3 & 5,53 [4,4; 6,9] & 5,50 & 7,13 & 7,73 & 7,66 & 13,64 & 26,54\\
+14M không chuỗi tư duy & 0,3 & 3,11 [2,3; 4,2] & 3,05 & 3,34 & 3,26 & 3,26 & 11,15 & 24,03\\
+14M nền (chưa SFT) & -- & 1,29 [0,8; 2,1] & -- & -- & -- & -- & -- & --\\
+\midrule
+\multicolumn{9}{l}{Lần chạy 1 (chọn theo NLL dev): 14M + máy tính 5,00; 30M + máy tính 3,03 (Maj@20 5,61).
+Mức may rủi 0,7--0,9\%; đáp án hằng ``5'' 3,03\%.}\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}[t]
+\centering\small
+\caption{So với greedy trên cùng 1.319 bài khi dùng cả 20 mẫu: số bài chỉ phương pháp đúng / chỉ
+greedy đúng, và $p$ của kiểm định McNemar chính xác.}
+\label{tab:mcnemar}
+\begin{tabular}{lcc}
+\toprule
+Cấu hình & Majority@20 & Best-of-20 (log-prob)\\
+\midrule
+30M + máy tính & 54/23, $p<0{,}001$ & 56/43, $p=0{,}23$\\
+30M & 53/26, $p=0{,}003$ & 41/30, $p=0{,}24$\\
+14M + máy tính & 37/12, $p<0{,}001$ & 53/18, $p<0{,}001$\\
+14M & 33/15, $p=0{,}013$ & 46/20, $p=0{,}002$\\
+14M không CoT & 22/19, $p=0{,}76$ & 33/31, $p=0{,}90$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Tính toán lúc suy luận.} Hình~\ref{fig:ttc} cho mô hình 30M: Pass@$k$ tăng từ 7,8\% lên
+32,2\% khi $k$ từ 1 đến 20 (Bảng~\ref{tab:main}, \ref{tab:mcnemar}), nghĩa là với gần một phần ba số bài mô hình \emph{có thể} sinh ra lời giải
+đúng. Majority Voting khai thác được một phần nhỏ khoảng cách đó: tăng đều theo $K$ và đạt 10,5\%
+($+2{,}35$ điểm so với greedy, KTC bootstrap của chênh lệch $[1{,}1; 3{,}6]$). Best-of-N theo
+log-xác suất của chính mô hình kém hơn bỏ phiếu ở 30M và không tăng nữa sau $K=5$; ở 14M thì ngược
+lại (6,9\% so với 6,1\%). Vì ở độ chính xác thấp các đáp án sai hiếm khi trùng nhau, 20--24\% số bài
+phải phân xử hòa phiếu bằng log-xác suất. Khi bật bộ tính toán, mọi chú thích \code{<<...>>} đều đúng
+do bị ép nên bộ kiểm tra chỉ còn phân biệt được lời giải đầy đủ và lỗi chép số; không có bộ tính toán,
+44,7\% số mẫu của 30M chứa ít nhất một phép tính sai và bỏ phiếu sau khi lọc các mẫu đó đạt
+10,0\% (+64/$-$30, $p<0{,}001$).
+
+\textbf{Bộ tính toán} giúp 30M thêm 0,8 điểm tham lam (7,4 $\rightarrow$ 8,2\%) và hạ tỷ lệ mẫu có phép
+tính sai từ 44,7\% xuống 11,0\% (phần còn lại là lỗi chép kết quả ra sau \code{>>}); với 14M tác dụng
+không rõ. Phần lớn lỗi vì vậy là lỗi lập luận chứ không phải lỗi số học (Mục~\ref{sec:err}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{../results/m30_test_calc.png}
+\caption{Mô hình 30M có máy tính trên GSM8K test. Trái: độ chính xác theo số mẫu $K$ (trung bình
+200 tập con) so với Pass@$k$ và greedy. Phải: tỷ lệ mẫu đúng theo ngũ phân vị số token trong
+\code{<think>} (bỏ các mẫu bị cắt).}
+\label{fig:ttc}
+\end{figure*}
 
 \subsection{Độ dài suy luận và độ chính xác}
-\TBD
+Trên 26.286 mẫu của 30M (bỏ 91 mẫu bị cắt), tỷ lệ đúng giảm đều theo độ dài chuỗi suy luận: 18,1\%
+ở ngũ phân vị ngắn nhất (17--78 token) xuống 2,1\% ở ngũ phân vị dài nhất (160--342 token), Spearman
+$-0{,}21$ (Hình~\ref{fig:ttc}, phải). Tuy nhiên độ dài còn phản ánh độ khó: độ dài trung bình của các
+mẫu tương quan $+0{,}41$ với số bước trong lời giải chuẩn. Để tách hai yếu tố, chúng tôi so sánh
+\emph{trong cùng một bài}: trên 414 bài có cả mẫu đúng lẫn mẫu sai, mẫu đúng ngắn hơn mẫu sai trung
+bình 7,0 token (KTC bootstrap $[-9{,}5; -4{,}8]$), và chỉ ở 37\% số bài này mẫu đúng dài hơn. Với 14M
+kết luận tương tự ($-4{,}6$ token, $[-7{,}4; -1{,}5]$). Khi tắt bộ tính toán, chênh lệch trong cùng
+bài không còn ý nghĩa với 30M ($-0{,}7$, $[-3{,}4; 2{,}1]$), gợi ý rằng một phần độ dài thừa của mẫu
+sai là các bước tính lặp lại hoặc lan man sau khi một phép tính đã sai.
+
+Ở quy mô này, ``suy nghĩ lâu hơn'' không đi kèm với đúng hơn: lời giải sai thường dài vì mô hình
+đi lạc (lặp câu, thêm phép tính không liên quan), trái với xu hướng ở các mô hình suy luận lớn được
+huấn luyện bằng học tăng cường~\citep{deepseek2025r1}. Chuỗi tư duy vẫn có ích: so với SFT không chuỗi
+tư duy, Pass@1 theo mẫu của 14M tăng từ 3,05\% lên 5,32\% (KTC $[2{,}67; 3{,}47]$ so với
+$[4{,}53; 6{,}11]$) với chi phí khoảng 17 lần số token (139 so với 8 token mỗi câu trả lời).
 
 \subsection{Phân tích lỗi}
-\TBD
+\label{sec:err}
+Trong 1.211 bài 30M (có máy tính) giải sai bằng greedy, 1.066 bài (88\%) có mọi phép tính đúng nhưng
+lập luận sai, 139 bài có lỗi chép hoặc làm tròn kết quả, 6 bài lặp đến hết độ dài. Phép tính đầu
+tiên cho kết quả khớp lời giải chuẩn ở 32\% số bài (mô hình nền: 8\%). Các ví dụ dưới đây là 4 ví
+dụ đầu tiên của mỗi loại theo thứ tự bài trong tập test, không chọn lọc (đầy đủ trong
+\code{results/error\_examples\_m30\_calc.md}).
+\begin{enumerate}
+\item \textbf{Bịa số liệu} (bài 0, đáp án 18, mô hình 6.272). Đề chỉ nói về một ngày, mô hình tự thêm
+  ``7 ngày'' và ``4 ngày'' rồi nhân dồn: $16\cdot7=112$, $112\cdot4=448$, \ldots{} Mọi phép tính đều
+  đúng; lỗi nằm ở việc gắn số với đại lượng.
+\item \textbf{Hiểu sai quan hệ ``một nửa''} (bài 1, đáp án 3, mô hình 1,5). ``Half that much white
+  fiber'' bị áp lên chính nửa đó: $2/2=1$ rồi $1/2\cdot1=0{,}5$, tổng 1,5 thay vì $2+1=3$.
+\item \textbf{Dừng giữa kế hoạch} (bài 5, đáp án 64, mô hình 8). Mô hình tính đúng giá một cặp ly
+  ($5+3=8$) nhưng không nhân với 8 cặp; đây là kiểu lời giải ngắn mà sai, cho thấy mẫu ngắn không
+  phải lúc nào cũng tốt.
+\item \textbf{Nhầm thực thể} (bài 6, đáp án 260, mô hình 90). ``Seattle and Seattle'', và ``Toulouse
+  gấp đôi Charleston'' bị đổi thành gấp đôi Seattle; mô hình nhỏ mất dấu nhiều thực thể cùng lúc.
+\item \textbf{Hiểu sai phần trăm và chép sai kết quả} (bài 2, đáp án 70.000, mô hình 65.000). ``Tăng
+  150\%'' được viết thành \code{130000*.15}; bộ tính toán điền đúng 19.500 nhưng mô hình chép ra
+  ``195,000''. Đây là lỗi duy nhất bộ kiểm tra phép tính bắt được khi có bộ tính toán.
+\item \textbf{Sai cách đặt phép tính và làm tròn} (bài 4, đáp án 20, mô hình 13). Mô hình lấy
+  $40/3=13{,}33$ thay vì $20\cdot3-40$, rồi làm tròn thành 13 ở câu trả lời.
+\item \textbf{Lặp vô hạn} (bài 193, 572, 609): cùng một câu được lặp đến hết 354 token
+  (``12 pink plastic flamingos on Sue's back yard'' nhiều lần) nên không có đáp án; với checkpoint
+  epoch 2 của lần chạy 1, kiểu lỗi này chiếm 29\% số bài.
+\end{enumerate}
+Các lỗi phổ biến nhất vì thế là hiểu đề (gắn số với đại lượng, quan hệ ``gấp'', ``một nửa'', phần
+trăm) chứ không phải số học -- đúng loại lỗi mà bộ tính toán không sửa được và một verifier học được
+hoặc mô hình lớn hơn mới có thể giảm~\citep{cobbe2021gsm8k,lightman2023verify}.
 
 \section{Thảo luận và hạn chế}
-\TBD
+\textbf{Tính toán lúc suy luận có ích nhưng giới hạn bởi mô hình.} Với 20 mẫu, Majority Voting tăng
+độ chính xác tương đối khoảng 30\% (8,2 $\rightarrow$ 10,5\%) và có ý nghĩa thống kê ở mọi cấu hình có
+chuỗi tư duy, nhưng vẫn cách xa Pass@20 (32\%). Khoảng cách này là phần mà một bộ chọn tốt hơn
+(verifier học được, reward model theo từng bước) có thể khai thác~\citep{cobbe2021gsm8k,snell2024scaling}.
+Gấp đôi số tham số (14M $\rightarrow$ 30M) cho lợi ích lớn hơn (4,2 $\rightarrow$ 8,2\% tham lam) so
+với dùng 20 mẫu thay cho một, trong khi chi phí suy luận của 20 mẫu lớn hơn nhiều.
+
+\textbf{Hạn chế.} (i) Mỗi cấu hình chỉ chạy một seed; khác biệt cỡ 1 điểm (ví dụ checkpoint được chọn
+so với checkpoint cuối của 14M) nằm trong nhiễu. (ii) Tiêu chí chọn checkpoint được đổi sau khi đã
+xem kết quả test của lần chạy đầu; quyết định dựa trên đường cong dev, và cả hai lần đều được báo
+cáo, nhưng đây vẫn là một điều chỉnh sau khi nhìn dữ liệu. (iii) Tập dev 500 bài lấy từ GSM8K train
+được dùng cho cả chọn checkpoint lẫn chọn nhiệt độ. (iv) GSM8K train được dùng ở cả pretrain (lặp 5
+lần) và SFT; GSM8K test và 500 bài dev không xuất hiện ở bước nào, và không câu test nào trùng dãy
+13 từ với Open-R1, nhưng kiểm tra n-gram không loại được các bài viết lại khác chữ. (v) Mô hình chỉ
+thấy 420 triệu token (0,7 lượt dữ liệu), ít hơn nhiều so với các mô hình suy luận thông thường; không
+có học tăng cường hay verifier học được. (vi) Lời giải Open-R1 rất dài (chỉ 1,3\% vừa 1.024 token)
+nên khi pretrain mô hình chủ yếu thấy các đoạn cắt giữa chừng của chúng.
 
 \section{Kết luận}
-\TBD
+Đồ án xây dựng từ số 0 một quy trình đầy đủ: tokenizer, Transformer, KV cache, pretrain, SFT chuỗi
+tư duy và các chiến lược tính toán lúc suy luận, chạy trên GPU T4 miễn phí. Mô hình 30 triệu tham số
+đạt 8,2\% trên GSM8K test với giải mã tham lam và 10,5\% với Majority Voting, cao hơn rõ rệt mô hình
+nền (1,3\%), SFT không chuỗi tư duy (3,1\%) và mức may rủi. Ba kết luận thực nghiệm: chuỗi tư duy và
+bỏ phiếu đều có ích ngay cả ở quy mô rất nhỏ; ở quy mô này lời giải đúng ngắn hơn lời giải sai của
+cùng một bài; và NLL trên dev là tiêu chí chọn checkpoint sai lệch cho bài toán sinh lời giải. Hướng
+tiếp theo hợp lý nhất là thêm một verifier học được để thu hẹp khoảng cách giữa Majority@20 (10,5\%)
+và Pass@20 (32\%).
 
 \paragraph{Mã nguồn.} Toàn bộ mã, log và kết quả nằm trong kho GitHub của đồ án; lệnh
 \code{bash run\_all.sh} chạy lại toàn bộ quy trình.
