@@ -1,0 +1,11 @@
+{
+  "n": 13,
+  "include_generations": false,
+  "n_openr1_docs": 93595,
+  "n_test": 1319,
+  "n_test_overlapping": 0,
+  "share": 0.0,
+  "overlapping_ids": [],
+  "examples": [],
+  "seconds": 43
+}
