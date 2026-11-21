@@ -105,6 +105,13 @@ def test_response_nll_matches_model_loss():
         assert abs(loss.item() - v) < 1e-4, (loss.item(), v)
 
 
+def test_calculator_skips_huge_results():
+    from fractions import Fraction
+    assert format_value(Fraction(10**40, 3)) is None
+    assert format_value(Fraction(10**40)) is None
+    assert format_value(Fraction(7, 2)) == "3.5"
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
     for name, fn in tests:

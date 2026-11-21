@@ -16,9 +16,22 @@ def normalize_number(s):
         value = Fraction(s)
     except (ValueError, ZeroDivisionError):
         return None
+    return fraction_to_str(value)
+
+
+def fraction_to_str(value):
+    """Fraction -> chuỗi số gọn ('24', '0.5'); số quá lớn để đổi sang float thì giữ dạng phân số."""
     if value.denominator == 1:
         return str(value.numerator)
-    return format(float(value), ".10g")
+    try:
+        return format(float(value), ".10g")
+    except OverflowError:
+        return f"{value.numerator}/{value.denominator}"
+
+
+def _close(a, b):
+    """a và b (Fraction) bằng nhau với sai số tương đối 1e-6, so sánh chính xác không qua float."""
+    return abs(a - b) <= Fraction(1, 10**6) * max(Fraction(1), abs(a))
 
 
 def gold_answer(gsm8k_answer_field):
@@ -206,7 +219,7 @@ def arithmetic_check(text):
         if lhs is None or rhs is None:
             continue
         checked += 1
-        bad = abs(float(lhs) - float(Fraction(rhs))) > 1e-6 * max(1.0, abs(float(lhs)))
+        bad = not _close(lhs, Fraction(rhs))
         copied = normalize_number(m.group(3)) if m.group(3) else None
         bad = bad or (copied is not None and copied != rhs)     # chép sai kết quả ra sau >>
         wrong += bad
@@ -220,5 +233,5 @@ def arithmetic_check(text):
         if lhs is None or rhs is None:
             continue
         checked += 1
-        wrong += abs(float(lhs) - float(Fraction(rhs))) > 1e-6 * max(1.0, abs(float(lhs)))
+        wrong += not _close(lhs, Fraction(rhs))
     return checked, wrong

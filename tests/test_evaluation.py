@@ -82,6 +82,15 @@ def test_wilson_and_mcnemar():
     assert abs(mcnemar_exact(0, 6) - 2 / 64) < 1e-12   # 6 lần cùng một phía: p = 2 * (1/2)^6
 
 
+def test_huge_numbers_do_not_crash():
+    big = "9" * 400 + ".5"            # vượt giới hạn float: float(Fraction(big)) báo OverflowError
+    text = f"<think>2 * 3 = {big}\n<<4*5={big}>>{big}</think> The answer is 5."
+    checked, wrong = arithmetic_check(text)
+    assert checked == 2 and wrong == 2
+    assert normalize_number(big) is not None
+    assert extract_answer(text, strict=True) == "5"
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
     for name, fn in tests:

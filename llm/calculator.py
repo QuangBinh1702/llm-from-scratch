@@ -7,7 +7,9 @@ from llm.evaluation import safe_eval
 
 
 def format_value(v):
-    """Fraction -> chuỗi số như trong GSM8K: '24', '0.5', '-3'."""
+    """Fraction -> chuỗi số như trong GSM8K: '24', '0.5', '-3'; None nếu số quá lớn để ghi gọn."""
+    if abs(v) >= 10**30:
+        return None
     if v.denominator == 1:
         return str(v.numerator)
     return format(float(v), ".10g")
@@ -32,8 +34,9 @@ class Calculator:
             if start < 0 or text.rfind(">>") > start or "</think>" in text[start:]:
                 return None
             value = safe_eval(text[start + 2:-1])
-            if value is None:
+            out = None if value is None else format_value(value)
+            if out is None:
                 return None
             self.n_calls += 1
-            return self.tok.encode(format_value(value) + ">>", allow_special=False)
+            return self.tok.encode(out + ">>", allow_special=False)
         return force
