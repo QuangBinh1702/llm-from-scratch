@@ -65,6 +65,7 @@ def main():
     for pattern in args.json:
         for src in glob.glob(pattern):
             files[os.path.basename(src)] = open(src, encoding="utf-8").read()
+    files = {k: v if v.endswith("\n") else v + "\n" for k, v in files.items()}   # để dấu END nằm trên dòng riêng
     for name, text in files.items():
         with open(os.path.join(args.out, name), "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
